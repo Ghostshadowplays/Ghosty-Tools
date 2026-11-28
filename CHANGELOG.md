@@ -2,6 +2,16 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.11
+
+### Changes
+
+- Add vault recovery and account management (c097008)
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.10...v8.0.11
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.11)
+
 ## v8.0.10
 
 ### Changes
