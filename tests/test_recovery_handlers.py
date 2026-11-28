@@ -14,9 +14,12 @@ import unittest
 from unittest.mock import patch
 
 from src.core.recovery.engine import SecurityRecoveryEngine
-from src.core.recovery.models import Operation, RecoveryError, _mutation_scope
+from src.core.recovery.models import Operation, RecoveryError
 from src.core.recovery.store import RecoveryStore
-from src.core.recovery.windows import (HostsHandler, RegistryHandler, ServiceHandler, WindowsBackend)
+from src.core.recovery.windows import (HostsHandler, RegistryHandler, ServiceHandler, WindowsBackend,
+                                        readable_powershell_error)
+from src.core.recovery.accounts import ACCOUNT_QUERY
+from src.core.recovery.powershell import windows_powershell_environment
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,6 +99,34 @@ class ServiceFixture:
 
 
 class HandlerTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell module paths")
+    def test_windows_powershell_excludes_core_and_user_module_shadowing(self):
+        with patch.dict(os.environ, {"PSModulePath": "C:/PowerShell/7/Modules;C:/User/Modules"}):
+            environment = windows_powershell_environment()
+        self.assertNotIn("PowerShell/7", environment["PSModulePath"])
+        self.assertNotIn("User/Modules", environment["PSModulePath"])
+        self.assertIn("WindowsPowerShell", environment["PSModulePath"])
+    def test_missing_service_delay_property_is_optional_and_errors_are_readable(self):
+        calls = []
+        def runner(arguments, **kwargs):
+            calls.append(arguments)
+            return SimpleNamespace(returncode=0, stdout='{"delayed":false}', stderr="")
+        with patch("src.core.recovery.windows.sys.platform", "win32"):
+            self.assertFalse(WindowsBackend(runner).service_read("SysMain")["delayed"])
+        script = base64.b64decode(calls[0][-1]).decode("utf-16-le")
+        self.assertIn("$settings.PSObject.Properties['DelayedAutoStart']", script)
+        self.assertNotIn("Get-ItemPropertyValue", script)
+        self.assertIn("-OutputFormat", calls[0])
+        error = '#< CLIXML\n<Objs xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">Service unavailable_x000D__x000A_Reason &amp; details</S></Objs>'
+        self.assertEqual(readable_powershell_error(error), "Service unavailable\r\nReason & details")
+
+    def test_gaming_plan_preserves_update_services_and_available_power_plans(self):
+        from src.core.recovery.integration import gaming_operations
+        operations = gaming_operations()
+        self.assertTrue(operations)
+        self.assertTrue(all(op.handler == "registry.value.v1" for op in operations))
+        self.assertNotIn("update_policy", [op.target.get("id") for op in operations])
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -211,9 +242,10 @@ class HandlerTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows PowerShell parser required")
     def test_native_script_syntax_without_executing_any_windows_actions(self):
-        tree = ast.parse((ROOT / "src/core/recovery/windows.py").read_text(encoding="utf-8"))
-        scripts = []
-        for node in ast.walk(tree):
+        trees = [ast.parse((ROOT / file).read_text(encoding="utf-8")) for file in
+                 ("src/core/recovery/windows.py", "src/core/recovery/accounts.py")]
+        scripts = [ACCOUNT_QUERY]
+        for node in (item for tree in trees for item in ast.walk(tree)):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "ps" and node.args:
                 try:
                     value = ast.literal_eval(node.args[0])

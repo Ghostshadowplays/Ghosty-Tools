@@ -83,13 +83,13 @@ class SecurityRecoveryEngine:
             return self.store.read_signed("control.json")
 
     def configure(self, **changes) -> None:
-        allowed = {"retention_days", "restore_points", "monitor_seconds", "watchdog_seconds"}
+        allowed = {"retention_days", "restore_points", "monitor_seconds", "watchdog_seconds", "monitor_enabled"}
         if set(changes) - allowed:
             raise RecoveryError("Unsupported recovery setting")
         for key, value in changes.items():
-            if key == "restore_points":
+            if key in {"restore_points", "monitor_enabled"}:
                 if not isinstance(value, bool):
-                    raise RecoveryError("Restore point preference must be true or false")
+                    raise RecoveryError("Recovery preferences must be true or false")
             elif not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 36500:
                 raise RecoveryError("Recovery intervals must be positive bounded integers")
             if key == "watchdog_seconds" and not 10 <= value <= 600:
@@ -351,7 +351,9 @@ class SecurityRecoveryEngine:
                 try:
                     current = handler.capture(op["target"])
                     row["current"] = current
-                    row["already_restored"] = handler.compare_state(current) == handler.compare_state(op["original"])
+                    row["configuration_matches_original"] = handler.compare_state(current) == handler.compare_state(op["original"])
+                    row["already_restored"] = row["configuration_matches_original"] and (
+                        op["capability"] == Capability.FULL.value or progress["state"] == "Prepared")
                     expected = progress.get("after")
                     row["conflict"] = not row["already_restored"] and (expected is None or
                         handler.compare_state(current) != handler.compare_state(expected))
@@ -397,8 +399,12 @@ class SecurityRecoveryEngine:
             outcome = {"id": op["id"], "verified": False, "error": ""}
             attempt["operations"].append(outcome)
             try:
+                if op["capability"] == Capability.NONE.value:
+                    raise RecoveryError("This operation is non-recoverable. Its effects cannot be undone or verified as restored automatically.")
                 current = handler.capture(op["target"])
                 if handler.compare_state(current) == handler.compare_state(op["original"]):
+                    if op["capability"] != Capability.FULL.value:
+                        raise RecoveryError("Captured configuration matches, but this operation has recovery limitations. Manual review is required.")
                     outcome["verified"] = True
                 else:
                     if op["capability"] in {Capability.NONE.value, Capability.MANUAL.value}:
@@ -448,7 +454,15 @@ class SecurityRecoveryEngine:
     def details(self, transaction_id: str) -> dict:
         with self.store.locked():
             record, snapshot = self._record(transaction_id)
-            return {"transaction": record, "snapshot": snapshot}
+            details = {"transaction": record, "snapshot": snapshot}
+            for label, name in (("connectivity_watchdog", f"watchdog-{transaction_id}.json"),
+                                ("watchdog_failure", f"watchdog-failure-{transaction_id}.json")):
+                if (self.store.root / name).exists():
+                    try:
+                        details[label] = self.store.read_signed(name)
+                    except IntegrityError as error:
+                        details[label] = {"integrity": "Invalid", "error": str(error)}
+            return details
 
     def interrupted(self) -> list[dict]:
         return [record for record in self.transactions() if unresolved(record)]

@@ -113,7 +113,28 @@ class ThemeManager:
         colors = self.DEFAULT_THEMES.get(self.current_theme, self.DEFAULT_THEMES[self.DEFAULT_THEME]).copy()
         if self.current_theme == "Custom":
             colors.update(self.custom_colors)
+        sidebar = colors.get("sidebar_background", self._blend(colors["background"], colors["surface"], 0.25))
+        sidebar_text = colors["text"]
+        if abs(QColor(sidebar_text).lightness() - QColor(sidebar).lightness()) < 90:
+            sidebar_text = "#1a1d24" if QColor(sidebar).lightness() > 127 else "#eef2f8"
+        colors.setdefault("sidebar_background", sidebar)
+        colors.setdefault("sidebar_text", sidebar_text)
+        colors.setdefault("sidebar_muted", self._blend(colors["sidebar_text"], sidebar, 0.38))
+        hover = self._blend(colors["surface"], colors["text"], 0.08)
+        if self.current_theme == "Custom" and "sidebar_background" in self.custom_colors:
+            hover = self._blend(sidebar, colors["sidebar_text"], 0.08)
+        colors.setdefault("sidebar_hover", hover)
+        colors.setdefault("sidebar_selected", colors["sidebar_hover"])
+        colors.setdefault("sidebar_selected_text", colors["sidebar_text"])
+        colors.setdefault("sidebar_accent", colors["primary"])
+        colors.setdefault("sidebar_border", self._blend(sidebar, colors["sidebar_text"], 0.15))
         return colors
+
+    @staticmethod
+    def _blend(first, second, weight):
+        first, second = QColor(first), QColor(second)
+        return QColor(*(round(a * (1 - weight) + b * weight)
+                        for a, b in zip(first.getRgb()[:3], second.getRgb()[:3]))).name()
 
     def set_theme(self, theme_name):
         if theme_name in self.DEFAULT_THEMES or theme_name == "Custom":
@@ -137,7 +158,7 @@ class ThemeManager:
         muted = blend(colors["text"], background, 0.38)
         border = blend(surface, colors["text"], 0.15)
         hover = blend(surface, colors["text"], 0.08)
-        sidebar = blend(background, surface, 0.25)
+        sidebar = adjust(colors["sidebar_background"])
         primary_ink = "#11151b" if QColor(colors["primary"]).lightness() > 140 else "#ffffff"
         accent = colors["primary"]
         text = colors["text"]
@@ -155,8 +176,22 @@ class ThemeManager:
                 background: {surface}; border: 1px solid {border}; border-radius: 12px;
             }}
             QFrame#Sidebar {{
-                background: {sidebar}; border: none; border-right: 1px solid {border};
+                background: {sidebar}; border: none; border-right: 1px solid {colors['sidebar_border']};
             }}
+            QFrame#Sidebar QLabel#BrandName {{ color: {colors['sidebar_text']}; }}
+            QFrame#Sidebar QLabel#BrandTagline, QFrame#Sidebar QLabel#NavSection,
+            QFrame#Sidebar QLabel#NavTitle, QFrame#Sidebar QLabel#NavChevron {{ color: {colors['sidebar_muted']}; }}
+            QFrame#Sidebar QPushButton {{ color: {colors['sidebar_text']}; border-color: {colors['sidebar_border']}; }}
+            QFrame#Sidebar QPushButton:hover {{ background: {colors['sidebar_hover']}; border-color: {colors['sidebar_accent']}; }}
+            QFrame#Sidebar QPushButton#NavButton {{ background: transparent; border-color: transparent; }}
+            QFrame#Sidebar QPushButton#NavButton:hover {{ background: {colors['sidebar_hover']}; }}
+            QFrame#Sidebar QPushButton#NavButton:checked {{
+                background: {colors['sidebar_selected']}; border-left: 3px solid {colors['sidebar_accent']};
+            }}
+            QFrame#Sidebar QPushButton#NavButton:checked QLabel#NavTitle {{ color: {colors['sidebar_selected_text']}; }}
+            QFrame#Sidebar QPushButton#NavButton:checked QLabel#NavChevron {{ color: {colors['sidebar_accent']}; }}
+            QFrame#Sidebar QLineEdit#ToolSearch {{ background: {sidebar}; color: {colors['sidebar_text']}; border-color: {colors['sidebar_border']}; }}
+            QFrame#Sidebar QLineEdit#ToolSearch:focus {{ border-color: {colors['sidebar_accent']}; }}
             QFrame#HeaderFrame {{
                 background: {background}; border: none; border-bottom: 1px solid {border};
             }}

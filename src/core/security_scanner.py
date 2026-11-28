@@ -21,6 +21,12 @@ class SecurityScanner:
             issues.append(self._check_bitlocker())
             issues.append(self._check_guest_account())
             issues.append(self._check_open_ports())
+            try:
+                from src.core.recovery.accounts import AccountBackend, account_findings
+                from src.core.recovery.windows import WindowsBackend
+                issues.extend(account_findings(AccountBackend(WindowsBackend()).inventory()))
+            except Exception:
+                issues.append(("Local account assessment is unavailable; open Account Management for details", "Medium", "account:"))
         else:
             issues.append(self._check_linux_firewall())
             issues.append(self._check_ssh_status())

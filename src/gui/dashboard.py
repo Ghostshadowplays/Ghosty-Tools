@@ -58,6 +58,7 @@ class NavButton(QPushButton):
         self.chevron_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(self.chevron_label)
         self._accent = "#78e6c4"
+        self._inactive = "#849691"
         self.toggled.connect(self.update_style)
         self.update_style()
 
@@ -68,8 +69,13 @@ class NavButton(QPushButton):
         self._accent = color
         self.update_style()
 
+    def set_colors(self, accent, inactive):
+        self._accent = accent
+        self._inactive = inactive
+        self.update_style()
+
     def update_style(self):
-        color = self._accent if self.isChecked() else "#849691"
+        color = self._accent if self.isChecked() else self._inactive
         self.icon_label.setPixmap(tool_icon(self._title, color, 18).pixmap(18, 18))
 
 

@@ -21,6 +21,7 @@ import time
 import uuid
 
 from .models import ENGINE_VERSION, IntegrityError, RecoveryError, canonical
+from .powershell import windows_powershell_environment
 
 
 def timestamp() -> str:
@@ -43,6 +44,7 @@ def windows_identity() -> str:
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
          "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"],
         capture_output=True, text=True, timeout=15, check=True, creationflags=0x08000000,
+        env=windows_powershell_environment(),
     )
     identity = result.stdout.strip()
     if not identity.startswith("S-1-") or any(c not in "S-0123456789" for c in identity):
@@ -66,11 +68,13 @@ def secure_directory(root: Path, identity: str) -> None:
         };
         Set-Acl -LiteralPath $env:GHOSTY_RECOVERY_ROOT -AclObject $acl
         """
-        subprocess.run(
+        result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-            env={**os.environ, "GHOSTY_RECOVERY_OWNER": identity, "GHOSTY_RECOVERY_ROOT": str(root)},
-            capture_output=True, check=True, timeout=15, creationflags=0x08000000,
+            env={**windows_powershell_environment(), "GHOSTY_RECOVERY_OWNER": identity, "GHOSTY_RECOVERY_ROOT": str(root)},
+            capture_output=True, text=True, timeout=15, creationflags=0x08000000,
         )
+        if result.returncode:
+            raise RecoveryError("Recovery directory permissions could not be secured: " + result.stderr.strip())
     else:
         root.chmod(0o700)
 
@@ -267,25 +271,27 @@ class RecoveryStore:
             if not hmac.compare_digest(unlocked, self.key):
                 raise IntegrityError("Recovery integrity key changed while the engine was running")
         if self._secure and os.name == "nt":
-            paths = [self.root, self.snapshots, *[path for path in self.root.iterdir() if path.is_file()],
-                     *self.snapshots.glob("*.json")]
-            for path in paths:
-                reject_link(path)
             script = """
             $ErrorActionPreference='Stop'; $p=ConvertFrom-Json $env:GHOSTY_RECOVERY_PERMISSIONS;
-            foreach ($path in $p.paths) {
-              $acl=Get-Acl -LiteralPath $path;
+            $paths=[Collections.Generic.Queue[string]]::new(); $paths.Enqueue($p.root);
+            while ($paths.Count -gt 0) {
+              $path=Get-Item -LiteralPath $paths.Dequeue() -Force;
+              if ($path.Attributes -band [IO.FileAttributes]::ReparsePoint) {throw 'Recovery storage contains a reparse point'};
+              $acl=Get-Acl -LiteralPath $path.FullName;
               foreach ($rule in $acl.Access) {
                 $sid=$rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value;
                 if ($rule.AccessControlType -eq 'Allow' -and $sid -ne $p.owner -and $sid -ne 'S-1-5-18') {
                   throw 'Recovery files grant access outside the owner and SYSTEM'
                 }
               }
+              if ($path.PSIsContainer) {
+                Get-ChildItem -LiteralPath $path.FullName -Force | ForEach-Object {$paths.Enqueue($_.FullName)}
+              }
             }
             """
             subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                env={**os.environ, "GHOSTY_RECOVERY_PERMISSIONS": json.dumps({"owner": self.identity,
-                                                                           "paths": [str(path) for path in paths]})},
+                env={**windows_powershell_environment(), "GHOSTY_RECOVERY_PERMISSIONS": json.dumps({"owner": self.identity,
+                                                                           "root": str(self.root)})},
                 capture_output=True, check=True, timeout=30, creationflags=0x08000000)
         elif self._secure and os.name != "nt":
             if self.root.stat().st_mode & 0o077:

@@ -4,14 +4,38 @@ import base64
 from copy import deepcopy
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
 import sys
 import uuid
+import xml.etree.ElementTree as ET
+import re
 
 from src.utils.helpers import get_resource_path
 from .models import Capability, Handler, RecoveryError, Risk, matches, require_transaction
+from .powershell import windows_powershell_environment
+
+logger = logging.getLogger(__name__)
+
+
+def _decode_powershell_character(match: re.Match[str]) -> str:
+    return chr(int(match.group(1), 16))
+
+
+def readable_powershell_error(message: str) -> str:
+    value = message.strip()
+    if "#< CLIXML" in value:
+        try:
+            root = ET.fromstring(value[value.index("<Objs"):])
+            value = "".join(node.text or "" for node in root.iter()
+                            if node.tag.rsplit("}", 1)[-1] == "S" and node.get("S") == "Error")
+            value = re.sub(r"_x([0-9a-fA-F]{4})_", _decode_powershell_character, value)
+            value = value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+        except (ET.ParseError, ValueError):
+            pass
+    return value.strip()
 
 
 # Supported registry VALUES, not an unrestricted registry editing interface.
@@ -91,12 +115,15 @@ class WindowsBackend:
         preamble += "$p=ConvertFrom-Json $env:GHOSTY_RECOVERY_DATA; "
         encoded = base64.b64encode((preamble + script).encode("utf-16-le")).decode("ascii")
         result = self.runner(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            env={**os.environ, "GHOSTY_RECOVERY_DATA": json.dumps(data or {})},
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", encoded],
+            env={**windows_powershell_environment(), "GHOSTY_RECOVERY_DATA": json.dumps(data or {})},
             capture_output=True, text=True, encoding="utf-8", timeout=timeout, creationflags=0x08000000,
         )
         if result.returncode:
-            raise RecoveryError(result.stderr.strip() or f"Windows operation failed with exit {result.returncode}")
+            detail = readable_powershell_error(result.stderr or result.stdout)
+            logger.error("Windows recovery handler failed: %s", detail)
+            error = RecoveryError(detail or f"Windows operation failed with exit {result.returncode}")
+            raise error
         output = result.stdout.strip()
         return json.loads(output) if output else None
 
@@ -105,13 +132,14 @@ class WindowsBackend:
         $s=Get-CimInstance Win32_Service | Where-Object Name -eq $p.name;
         if (!$s) { throw 'Service is unavailable' };
         $r=Get-Service -Name $p.name;
-        $delay=Get-ItemPropertyValue -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\'+$p.name) -Name DelayedAutoStart -ErrorAction SilentlyContinue;
+        $settings=Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\'+$p.name);
+        $delay=$settings.PSObject.Properties['DelayedAutoStart'];
         $binary=if ($s.PathName -match '^"?(.+?\.exe)"?(?:\s|$)') {$Matches[1]} else {'[Executable path unavailable]'};
         $hash=[System.Security.Cryptography.SHA256]::Create();
         try {$argumentsHash=[Convert]::ToBase64String($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$s.PathName)))}
         finally {$hash.Dispose()};
         [ordered]@{name=$s.Name; display_name=$s.DisplayName; running=($s.State -eq 'Running');
-          startup=$s.StartMode; delayed=($delay -eq 1); executable=$binary; configuration_sha256=$argumentsHash; account=$s.StartName;
+          startup=$s.StartMode; delayed=($null -ne $delay -and $delay.Value -eq 1); executable=$binary; configuration_sha256=$argumentsHash; account=$s.StartName;
           dependencies=@($r.ServicesDependedOn | ForEach-Object {$_.Name});
           dependents=@($r.DependentServices | ForEach-Object {$_.Name})} | ConvertTo-Json -Depth 6 -Compress
         """, {"name": name})
@@ -706,9 +734,14 @@ class SecuritySettingHandler(Handler):
 
 def handlers(backend=None):
     backend = backend or WindowsBackend()
+    from .accounts import AccountBackend, AccountHandler, AccountPasswordHandler
+    accounts = AccountBackend(backend)
+    protected_accounts = policy().get("protected_account_sids", [])
     return {"registry.value.v1": RegistryHandler(), "service.config.v1": ServiceHandler(backend),
             "network.dns.v1": DNSHandler(backend), "firewall.profiles.v1": FirewallProfilesHandler(backend),
             "firewall.rule.v1": FirewallRuleHandler(backend), "power.active.v1": PowerPlanHandler(backend),
             "file.hosts.v1": HostsHandler(), "process.stop.v1": ProcessHandler(backend),
             "firewall.enabled.v1": FirewallEnabledHandler(backend), "security.setting.v1": SecuritySettingHandler(backend),
-            "power.cpu_min.v1": PowerSettingHandler(backend), "power.hibernate.v1": HibernationHandler(backend)}
+            "power.cpu_min.v1": PowerSettingHandler(backend), "power.hibernate.v1": HibernationHandler(backend),
+            "account.local.v1": AccountHandler(accounts, protected_accounts),
+            "account.password.v1": AccountPasswordHandler(accounts, protected_accounts)}

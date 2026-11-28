@@ -367,7 +367,7 @@ class AppearanceDialog(QFrame):
         cs_label.setObjectName("SectionTitle")
         cs_layout.addWidget(cs_label)
 
-        help_label = QLabel("Choose the workspace background, card backgrounds and text separately.")
+        help_label = QLabel("Choose the workspace, cards, text and sidebar colours separately.")
         help_label.setObjectName("MutedText")
         help_label.setWordWrap(True)
         cs_layout.addWidget(help_label)
@@ -376,6 +376,14 @@ class AppearanceDialog(QFrame):
             ("background", "Workspace background"),
             ("surface", "Card background"),
             ("text", "Text colour"),
+            ("sidebar_background", "Sidebar background"),
+            ("sidebar_text", "Sidebar main text"),
+            ("sidebar_muted", "Sidebar labels and icons"),
+            ("sidebar_selected", "Sidebar selected item"),
+            ("sidebar_selected_text", "Sidebar selected text"),
+            ("sidebar_hover", "Sidebar hover colour"),
+            ("sidebar_accent", "Sidebar accent colour"),
+            ("sidebar_border", "Sidebar borders"),
         ):
             row = QHBoxLayout()
             preview = QFrame()
@@ -428,7 +436,8 @@ class AppearanceDialog(QFrame):
         """Keep the chosen palette as the starting point for custom colours."""
         # Seed custom_colors from the current theme if not already set
         if not self.tm.custom_colors:
-            self.tm.custom_colors = self.tm.get_theme_colors()
+            self.tm.custom_colors = {key: value for key, value in self.tm.get_theme_colors().items()
+                                     if not key.startswith("sidebar_")}
         self.tm.set_theme("Custom")
         self._custom_section.setVisible(True)
         self.theme_changed.emit()
@@ -446,7 +455,7 @@ class AppearanceDialog(QFrame):
             return
         hex_color = color.name()
         if self.tm.current_theme != "Custom":
-            self.tm.custom_colors = current
+            self.tm.custom_colors = {name: value for name, value in current.items() if not name.startswith("sidebar_")}
         self.tm.custom_colors[key] = hex_color
         if key == "primary":
             self.tm.custom_colors["accent"] = hex_color

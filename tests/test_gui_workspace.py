@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QThread, QTimer, Qt
 from PyQt6.QtGui import QFontDatabase
 from PyQt6.QtTest import QTest, QSignalSpy
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QListWidgetItem, QTabWidget
 
 from src.core.update_manager import UpdateManager
 from src.gui.dashboard import MonitorCard
@@ -74,11 +74,13 @@ class WorkspaceTests(unittest.TestCase):
         self.window.log_toggle.setChecked(False)
 
     def test_navigation_keeps_all_page_routes(self):
-        self.assertEqual(len(self.window.nav_buttons), 19)
-        self.assertEqual(self.window.content_stack.count(), 19)
+        self.assertEqual(len(self.window.nav_buttons), 20)
+        self.assertEqual(self.window.content_stack.count(), 20)
+        self.assertEqual(self.window.nav_buttons[19].text(), "Recovery Centre")
         with (
             patch.object(self.window, "check_tools_status") as apps,
             patch.object(self.window, "scan_bloatware") as debloat,
+            patch("src.gui.recovery_centre.RecoveryCentre.refresh") as recovery,
         ):
             self.window._bloat_ever_scanned = False
             for index, button in enumerate(self.window.nav_buttons):
@@ -87,6 +89,75 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(self.window.page_title.text(), button.text())
             apps.assert_called_once()
             debloat.assert_called_once()
+            recovery.assert_called_once()
+
+    def test_sidebar_colours_are_independent_and_persist(self):
+        settings = Path(self.temp.name) / "sidebar-theme-test.json"
+        manager = ThemeManager(str(settings))
+        manager.current_theme = "Custom"
+        manager.custom_colors.update({"background": "#182028", "sidebar_background": "#f0e0d0",
+                                     "sidebar_selected": "#a01050", "sidebar_selected_text": "#ffffff"})
+        manager.save_settings()
+        loaded = ThemeManager(str(settings))
+        colours = loaded.get_theme_colors()
+        self.assertEqual(colours["sidebar_background"], "#f0e0d0")
+        self.assertEqual(colours["background"], "#182028")
+        self.assertEqual(colours["sidebar_selected"], "#a01050")
+        self.assertNotEqual(colours["sidebar_text"], "#ffffff")
+        self.assertIn("#a01050", loaded.get_stylesheet())
+
+    def test_log_viewer_reuses_window_and_refreshes_session_and_file(self):
+        with patch.object(QTimer, "start"):
+            self.window.log_to_terminal("Log viewer regression message")
+            self.window.show_log_viewer()
+            dialog = self.window._log_viewer
+            self.assertTrue(dialog.isVisible())
+            self.assertIn("Log viewer regression message", dialog.viewer.toPlainText())
+            self.window.show_log_viewer()
+            self.assertIs(self.window._log_viewer, dialog)
+            path = Path(self.temp.name) / "fixture.log"
+            path.write_text("First saved line\n", encoding="utf-8")
+            dialog.files.addItem("Fixture", str(path))
+            dialog.files.setCurrentIndex(dialog.files.count() - 1)
+            self.assertIn("First saved line", dialog.viewer.toPlainText())
+            path.write_text("New live line\n", encoding="utf-8")
+            dialog.refresh()
+            self.assertIn("New live line", dialog.viewer.toPlainText())
+            dialog.files.setCurrentIndex(0)
+            dialog.close()
+
+    def test_vault_recovery_is_visible_before_unlocking(self):
+        self.window.switch_page(14)
+        tabs = self.window.content_stack.widget(14).findChild(QTabWidget)
+        tabs.setCurrentIndex(1)
+        self.app.processEvents()
+        self.assertIsNone(self.window.password_manager.cipher)
+        self.assertTrue(self.window.vault_recovery.isVisible())
+        self.assertTrue(self.window.vault_recovery.buttons[2].isEnabled())
+        self.assertIn("Import / Recover", self.window.vault_recovery.buttons[2].text())
+        self.assertLess(self.window.vault_recovery.geometry().top(), self.window.vault_stack.geometry().top())
+        tabs.setCurrentIndex(0)
+
+    def test_account_findings_open_the_corresponding_sid(self):
+        sid = "S-1-5-21-10-20-30-1001"
+        item = QListWidgetItem("Account finding")
+        item.setData(Qt.ItemDataRole.UserRole, "account:" + sid)
+        with patch.object(self.window, "show_account_management") as show:
+            self.window._on_security_item_action(item)
+            show.assert_called_once_with(sid)
+
+    def test_account_view_shows_unavailable_creation_date_without_inventing_it(self):
+        from src.gui.account_management import AccountManagement
+        dialog = AccountManagement(self.window)
+        account = {"sid": "S-1-5-21-10-20-30-1001", "name": "Fixture", "full_name": "Test Account",
+                   "source": "Local", "enabled": True, "administrator": False, "groups": [],
+                   "last_logon": None, "password_required": True, "creation_date": None}
+        dialog._loaded({"value": {"accounts": [account], "groups": []}})
+        dialog.accounts.setCurrentItem(dialog.accounts.topLevelItem(0))
+        text = dialog.information.toPlainText()
+        self.assertIn("Unavailable from the supported Windows account API", text)
+        self.assertIn("passwords are never inspected or stored", text)
+        dialog.deleteLater()
 
     def test_search_finds_tools_by_description(self):
         self.window.tool_search.setText("DNS")

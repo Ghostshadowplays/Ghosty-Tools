@@ -6,6 +6,7 @@ from PyQt6.QtSvg import QSvgRenderer
 
 
 _PATHS = {
+    "Recovery Centre": '<path d="M3 10a9 9 0 1 1 1 8m-1-8V3m0 7h7m2-3v6l4 2"/>',
     "Dashboard": '<path d="M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
     "System": '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4M7 11h3l2-4 2 7 2-3h2"/>',
     "Security": '<path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6zM8 12l3 3 5-6"/>',

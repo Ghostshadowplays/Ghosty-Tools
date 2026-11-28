@@ -43,7 +43,11 @@ class ConnectivityWatchdog:
         until = time.monotonic() + 20
         while time.monotonic() < until:
             if process.poll() is not None:
-                raise RecoveryError("Connectivity watchdog exited before accepting the recovery ticket")
+                try:
+                    detail = self.store.read_signed(f"watchdog-failure-{transaction_id}.json")["error"]
+                except Exception:
+                    detail = "No authenticated failure details were available"
+                raise RecoveryError("Connectivity watchdog exited before accepting the recovery ticket: " + detail)
             if self.store.read_signed(f"watchdog-{transaction_id}.json").get("ready"):
                 return
             time.sleep(0.1)
@@ -74,6 +78,7 @@ def main(transaction_id: str) -> int:
     from .store import RecoveryStore
     from .windows import handlers
     engine = None
+    store = None
     try:
         store = RecoveryStore(Path(get_config_dir()) / "Security" / "Recovery", open_existing=True)
         name = f"watchdog-{transaction_id}.json"
@@ -102,6 +107,10 @@ def main(transaction_id: str) -> int:
             return 0 if result.status == "Recovered" else 2
     except Exception as error:
         try:
+            if store is not None:
+                store.write_signed(f"watchdog-failure-{transaction_id}.json", {
+                    "transaction_id": transaction_id, "created": datetime.now(timezone.utc).isoformat(),
+                    "error": str(error)[:2000], "result": "Recovery not verified"})
             if engine is not None:
                 engine.enter_safe_mode(f"Connectivity watchdog could not validate/recover {transaction_id}: {error}")
         except Exception:

@@ -63,7 +63,7 @@ from src.gui.dashboard import DashboardPage, DashboardCard, PageHeader, NavButto
 from src.gui.icons import tool_icon
 from src.core.release_notes import bundled_release_notes, notes_revision
 from src.core.update_handoff import launch_windows_update
-from src.gui.recovery_centre import RecoveryController
+from src.gui.recovery_centre import RecoveryController, RecoveryCentre
 from src.utils.theme_manager import ThemeManager
 from src.utils.helpers import is_admin, elevate_privileges, get_config_dir, ensure_private_file, get_resource_path, get_logs_dir, get_os_info
 from PyQt6.QtWidgets import QSystemTrayIcon, QMenu
@@ -215,9 +215,9 @@ class GhostyTool(QMainWindow):
         self.appearance_dialog = AppearanceDialog(self.theme_manager, self)
         self.appearance_dialog.theme_changed.connect(self.apply_current_theme)
 
+        self.recovery_controller = RecoveryController(self)
         self.init_ui()
         self.apply_current_theme()
-        self.recovery_controller = RecoveryController(self)
         self.init_tray()
 
         QTimer.singleShot(1000, self.check_for_updates)
@@ -293,14 +293,15 @@ class GhostyTool(QMainWindow):
 
     def apply_current_theme(self):
         self.setStyleSheet(self.theme_manager.get_stylesheet())
-        accent = self.theme_manager.get_theme_colors()["primary"]
+        colors = self.theme_manager.get_theme_colors()
+        accent = colors["primary"]
         for button in getattr(self, "nav_buttons", []):
-            button.set_accent(accent)
+            button.set_colors(colors["sidebar_accent"], colors["sidebar_muted"])
         if hasattr(self, "brand_mark"):
             logo_path = os.path.join(self.project_root, "images", "logo.png")
             brand_icon = QIcon(logo_path) if os.path.isfile(logo_path) else tool_icon("ghost", accent, 48)
             self.brand_mark.setPixmap(brand_icon.pixmap(48, 48))
-            self.appearance_btn.setIcon(tool_icon("Customization", accent, 18))
+            self.appearance_btn.setIcon(tool_icon("Customization", colors["sidebar_accent"], 18))
             self.log_toggle.setIcon(tool_icon("Events", accent, 16))
         if hasattr(self, 'appearance_dialog'):
             self.appearance_dialog.update_style()
@@ -411,6 +412,7 @@ class GhostyTool(QMainWindow):
             ("Info", "About · updates · system"),
             ("Settings", "Preferences · startup"),
             ("Gaming", "Game mode · compatibility"),
+            ("Recovery Centre", "Rollback · transactions · recovery health"),
         ]
         for index, (title, subtitle) in enumerate(entries):
             self.add_nav_button(title, index, subtitle)
@@ -423,7 +425,7 @@ class GhostyTool(QMainWindow):
         groups = [
             ("START HERE", (0,)),
             ("YOUR MACHINE", (1, 4, 10, 9, 3)),
-            ("CARE & PROTECTION", (2, 5, 8, 6, 14)),
+            ("CARE & PROTECTION", (2, 19, 5, 8, 6, 14)),
             ("WORKSHOP", (7, 18, 12, 11, 13, 15)),
             ("WORKSPACE", (16, 17)),
         ]
@@ -553,6 +555,8 @@ class GhostyTool(QMainWindow):
         self.setup_about_page()
         self.setup_settings_page()
         self.setup_gaming_page()
+        self.recovery_controller.dialog = RecoveryCentre(self.recovery_controller)
+        self.content_stack.addWidget(self.recovery_controller.dialog)
 
     def _filter_navigation(self, text):
         query = text.strip().casefold()
@@ -720,6 +724,8 @@ class GhostyTool(QMainWindow):
             if not getattr(self, "_bloat_ever_scanned", False):
                 self.scan_bloatware()
                 self._bloat_ever_scanned = True
+        elif index == 19:
+            self.recovery_controller.dialog.refresh()
 
     def setup_dashboard_page(self):
         self.dashboard = DashboardPage()
@@ -1275,9 +1281,11 @@ class GhostyTool(QMainWindow):
         scan_btn.clicked.connect(self.run_security_scan)
         layout.addWidget(scan_btn)
 
-        self.recovery_button = QPushButton("Recovery Centre")
-        self.recovery_button.clicked.connect(lambda: self.recovery_controller.show())
-        layout.addWidget(self.recovery_button)
+        account_button = QPushButton("Account Management")
+        account_button.setVisible(sys.platform == "win32")
+        account_button.clicked.connect(self.show_account_management)
+        layout.addWidget(account_button)
+
 
         layout.addStretch()
         self.content_stack.addWidget(page)
@@ -1289,6 +1297,12 @@ class GhostyTool(QMainWindow):
         self.scan_worker.output.connect(self.log_to_terminal)
         self.scan_worker.finished.connect(self._on_security_scan_finished)
         self.scan_worker.start()
+
+    def show_account_management(self, sid=None):
+        from src.gui.account_management import AccountManagement
+        if not hasattr(self, "_account_management"):
+            self._account_management = AccountManagement(self)
+        self._account_management.open_account(sid if isinstance(sid, str) else None)
 
     def _on_security_scan_finished(self, issues):
         if not issues:
@@ -1330,6 +1344,9 @@ class GhostyTool(QMainWindow):
 
     def _on_security_item_action(self, item):
         action_key = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(action_key, str) and action_key.startswith("account:"):
+            self.show_account_management(action_key.partition(":")[2])
+            return
         if not action_key:
             QMessageBox.information(self, "No Action", "No quick action is available for this item.")
             return
@@ -3080,6 +3097,7 @@ class GhostyTool(QMainWindow):
         v_form_layout = QFormLayout()
         self.vault_site_entry = QLineEdit()
         self.vault_pass_entry = QLineEdit()
+        self.vault_pass_entry.setEchoMode(QLineEdit.EchoMode.Password)
         entry_style = "background-color: #1e1e1e; color: white; border: 1px solid #333; padding: 5px; border-radius: 4px;"
         self.vault_site_entry.setStyleSheet(entry_style)
         self.vault_pass_entry.setStyleSheet(entry_style)
@@ -3110,6 +3128,9 @@ class GhostyTool(QMainWindow):
         
         self.vault_stack.addWidget(self.vault_main_widget)
         vault_layout.addWidget(self.vault_stack)
+        from src.gui.vault_recovery import VaultRecoveryControls
+        self.vault_recovery = VaultRecoveryControls(self)
+        vault_layout.insertWidget(0, self.vault_recovery)
         
         tabs.addTab(gen_tab, "Password Generator")
         tabs.addTab(vault_tab, "Password Vault")
@@ -3198,7 +3219,7 @@ class GhostyTool(QMainWindow):
 
     def save_vault_entry(self):
         site = self.vault_site_entry.text().strip()
-        pw = self.vault_pass_entry.text().strip()
+        pw = self.vault_pass_entry.text()
         if site and pw and self.password_manager:
             if self.password_manager.save_password(site, pw):
                 self.vault_site_entry.clear()
@@ -3676,118 +3697,13 @@ class GhostyTool(QMainWindow):
         dlg.exec()
 
     def show_log_viewer(self):
-        """Open an in-app log viewer with file selector, line count, and refresh."""
-        from PyQt6.QtWidgets import QComboBox
-        logs_dir = get_logs_dir()
-
-        # Collect all available log files, newest first
-        today_name = f"ghostytools_{datetime.now().strftime('%Y%m%d')}.log"
-        try:
-            log_files = sorted(
-                [f for f in os.listdir(logs_dir) if f.startswith("ghostytools_") and f.endswith(".log")],
-                reverse=True
-            )
-        except Exception:
-            log_files = []
-        if not log_files:
-            log_files = [today_name]
-
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Ghosty Tools — Log Viewer")
-        dlg.setMinimumSize(780, 540)
-        dlg.setStyleSheet("background-color: #16161a; color: #d4d4d4;")
-        vbox = QVBoxLayout(dlg)
-        vbox.setContentsMargins(14, 12, 14, 12)
-        vbox.setSpacing(8)
-
-        # Header row: title + file selector
-        header_row = QHBoxLayout()
-        title_lbl = QLabel("Log Viewer")
-        title_lbl.setStyleSheet("font-size: 15px; font-weight: bold; color: #4158D0;")
-        header_row.addWidget(title_lbl)
-        header_row.addStretch()
-
-        file_combo = QComboBox()
-        file_combo.addItems(log_files)
-        file_combo.setFixedWidth(240)
-        file_combo.setStyleSheet(
-            "QComboBox { background-color: #1e1e24; border: 1px solid #333; border-radius: 5px; "
-            "color: #d4d4d4; padding: 4px 8px; } "
-            "QComboBox::drop-down { border: none; } "
-            "QComboBox QAbstractItemView { background-color: #1e1e24; color: #d4d4d4; selection-background-color: #4158D0; }"
-        )
-        header_row.addWidget(file_combo)
-        vbox.addLayout(header_row)
-
-        # Info bar: path + line count
-        info_lbl = QLabel()
-        info_lbl.setStyleSheet("color: #666; font-size: 10px;")
-        vbox.addWidget(info_lbl)
-
-        # Log text area
-        viewer = QTextEdit()
-        viewer.setReadOnly(True)
-        viewer.setStyleSheet(
-            "QTextEdit { background-color: #111; color: #d4d4d4; "
-            "font-family: 'Consolas', 'Courier New', monospace; font-size: 11px; "
-            "border: 1px solid #2a2a30; border-radius: 4px; }"
-        )
-        vbox.addWidget(viewer)
-
-        def load_log(fname):
-            log_path = os.path.join(logs_dir, fname)
-            try:
-                if os.path.exists(log_path):
-                    with open(log_path, 'r', encoding='utf-8', errors='replace') as f:
-                        content = f.read()
-                    lines = content.splitlines()
-                    shown = lines[-500:]
-                    viewer.setPlainText("\n".join(shown))
-                    viewer.moveCursor(QTextCursor.MoveOperation.End)
-                    skipped = max(0, len(lines) - 500)
-                    skip_note = f"  (showing last 500 of {len(lines)} lines)" if skipped else ""
-                    info_lbl.setText(f"{log_path}{skip_note}")
-                else:
-                    viewer.setPlainText(f"Log file not yet created:\n{log_path}")
-                    info_lbl.setText(log_path)
-            except Exception as e:
-                viewer.setPlainText(f"Error reading log: {e}")
-
-        load_log(log_files[0])
-        file_combo.currentTextChanged.connect(load_log)
-
-        # Button row
-        btn_row = QHBoxLayout()
-        open_folder_btn = QPushButton("Open Logs Folder")
-        open_folder_btn.setFixedHeight(32)
-        open_folder_btn.setStyleSheet(
-            "QPushButton { background-color: #1e1e24; border: 1px solid #444; border-radius: 5px; color: #ccc; padding: 0 12px; }"
-            "QPushButton:hover { background-color: #28282e; }"
-        )
-        open_folder_btn.clicked.connect(lambda: webbrowser.open(logs_dir))
-
-        refresh_btn = QPushButton("Refresh")
-        refresh_btn.setFixedHeight(32)
-        refresh_btn.setStyleSheet(
-            "QPushButton { background-color: #1e1e24; border: 1px solid #444; border-radius: 5px; color: #ccc; padding: 0 12px; }"
-            "QPushButton:hover { background-color: #28282e; }"
-        )
-        refresh_btn.clicked.connect(lambda: load_log(file_combo.currentText()))
-
-        close_btn = QPushButton("Close")
-        close_btn.setFixedHeight(32)
-        close_btn.setStyleSheet(
-            "QPushButton { background-color: #4158D0; border: none; border-radius: 5px; color: white; font-weight: bold; padding: 0 16px; }"
-            "QPushButton:hover { background-color: #4b6de3; }"
-        )
-        close_btn.clicked.connect(dlg.accept)
-
-        btn_row.addWidget(open_folder_btn)
-        btn_row.addWidget(refresh_btn)
-        btn_row.addStretch()
-        btn_row.addWidget(close_btn)
-        vbox.addLayout(btn_row)
-        dlg.exec()
+        from src.gui.log_viewer import LogViewer
+        if not hasattr(self, "_log_viewer"):
+            self._log_viewer = LogViewer(self, get_logs_dir())
+        self._log_viewer.show()
+        self._log_viewer.raise_()
+        self._log_viewer.activateWindow()
+        self._log_viewer.refresh()
 
     def run_diagnostics(self):
         """Runs self-diagnostics and shows results."""
@@ -3883,10 +3799,7 @@ class GhostyTool(QMainWindow):
         startup_label = QLabel("Open on startup:")
         startup_label.setStyleSheet("color: #d4d4d4;")
         self._s_startup_page = QComboBox()
-        pages = ["Dashboard", "System", "Security", "Network", "Monitor",
-                 "Privacy", "Debloat", "Apps", "Cleanup", "Storage",
-                 "Hardware", "Events", "Services", "Automation",
-                 "Passwords", "Customization", "Info"]
+        pages = [button.text() for button in self.nav_buttons]
         self._s_startup_page.addItems(pages)
         self._s_startup_page.setCurrentIndex(self._app_settings.get("startup_page", 0))
         self._s_startup_page.currentIndexChanged.connect(self._save_general_settings)
@@ -3964,9 +3877,10 @@ class GhostyTool(QMainWindow):
         gm_card.layout.addWidget(self._gaming_status_lbl)
 
         info_lbl = QLabel(
-            "Applies Ultimate Performance power plan, disables Xbox Game DVR, "
-            "disables Nagle's algorithm, raises MMCSS priority, disables SysMain, "
-            "and pauses Windows Update for a smoother gaming experience."
+            "Enables Windows Game Mode, disables Game DVR capture, and applies the supported "
+            "fullscreen, GPU preference and MMCSS settings shown in the operation preview. "
+            "Windows Update services and your active power plan are preserved. "
+            "Revert restores the configuration captured before these changes."
         )
         info_lbl.setStyleSheet("color: #888; font-size: 11px;")
         info_lbl.setWordWrap(True)

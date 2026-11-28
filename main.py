@@ -30,14 +30,15 @@ def setup_logging():
     logs_dir = get_logs_dir()
     log_file = os.path.join(logs_dir, f"ghostytools_{datetime.now().strftime('%Y%m%d')}.log")
 
-    handlers = [logging.FileHandler(log_file, encoding='utf-8')]
+    handlers: list[logging.Handler] = [logging.FileHandler(log_file, encoding='utf-8')]
     if sys.stdout is not None:
         handlers.append(logging.StreamHandler(sys.stdout))
 
     logging.basicConfig(
         level=logging.INFO,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        handlers=handlers
+        handlers=handlers,
+        force=True
     )
     return log_file
 

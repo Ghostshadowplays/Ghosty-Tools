@@ -29,7 +29,10 @@ def get_engine() -> SecurityRecoveryEngine:
             _engine = SecurityRecoveryEngine(store, handlers(backend), app_version=CURRENT_VERSION,
                 is_admin=is_admin, approve=_approval, watchdog=ConnectivityWatchdog(store),
                 restore_point=backend.restore_point)
-        return _engine
+        engine = _engine
+        if engine is None:
+            raise RecoveryError("Recovery engine initialization failed")
+        return engine
 
 
 def set_approval_handler(callback) -> None:
@@ -100,12 +103,8 @@ def gaming_operations() -> list[Operation]:
     changes = {"game_capture": 0, "game_dvr": 0, "game_dvr_policy": 0, "auto_game_mode": 1,
                "game_panel": 0, "game_nexus": 0, "gpu_preference": "SwapEffectUpgradeEnable=1;",
                "fullscreen_mode": 2, "fullscreen_honor": 1, "fullscreen_behavior": 2,
-               "update_policy": 1, "mmcss_gpu": 8, "mmcss_priority": 6, "mmcss_category": "High"}
+               "mmcss_gpu": 8, "mmcss_priority": 6, "mmcss_category": "High"}
     operations = [registry_operation(name, value) for name, value in changes.items()]
-    operations.extend(service_operation(name, startup="Disabled", running=False)
-                      for name in ("SysMain", "wuauserv", "UsoSvc", "WaaSMedicSvc"))
-    operations.append(Operation("power.active.v1", {"scope": "Active power plan"},
-                                {"scheme": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"}, "Activate High Performance power plan"))
     return operations
 
 
@@ -170,7 +169,13 @@ def security_operations(action_key: str) -> list[Operation]:
         return [registry_operation("uac", 1)]
     if action_key == "enable_windows_update":
         return [registry_operation("update_policy", exists=False)]
-    if action_key in {"enable_defender_rt", "disable_guest", "disable_smbv1"}:
+    if action_key == "disable_guest":
+        inventory = get_engine().handlers["account.local.v1"].backend.inventory()
+        guest = next((row for row in inventory["accounts"] if row["sid"].endswith("-501")), None)
+        if guest is None:
+            raise RecoveryError("The built-in Guest account is unavailable")
+        return [Operation("account.local.v1", {"sid": guest["sid"]}, {"enabled": False}, "Disable Guest account")]
+    if action_key in {"enable_defender_rt", "disable_smbv1"}:
         name, desired = {"enable_defender_rt": ("defender", {"enabled": True}),
                          "disable_guest": ("guest", {"enabled": False}),
                          "disable_smbv1": ("smbv1", {"state": "Disabled"})}[action_key]

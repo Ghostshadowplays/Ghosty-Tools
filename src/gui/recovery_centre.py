@@ -1,5 +1,7 @@
 """Recovery controls using the application's existing Qt components and theme."""
 
+from __future__ import annotations
+
 from datetime import datetime
 import json
 from pathlib import Path
@@ -9,7 +11,7 @@ from PyQt6.QtCore import QObject, QThread, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
                             QInputDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox,
                             QPushButton, QSpinBox, QTextEdit, QTreeWidget, QTreeWidgetItem,
-                            QVBoxLayout)
+                            QVBoxLayout, QWidget, QGridLayout)
 
 from src.core.recovery.integration import get_engine, hardening_profiles, set_approval_handler
 
@@ -39,7 +41,7 @@ class RecoveryController(QObject):
         super().__init__(window)
         self.window = window
         self.provider = provider
-        self.dialog = None
+        self.dialog: RecoveryCentre | None = None
         self.tasks = []
         self.waiters = []
         self.approval_requested.connect(self._receive_approval)
@@ -156,11 +158,7 @@ class RecoveryController(QObject):
         return dialog.exec() == QDialog.DialogCode.Accepted
 
     def show(self):
-        if self.dialog is None:
-            self.dialog = RecoveryCentre(self)
-        self.dialog.show()
-        self.dialog.raise_()
-        self.dialog.refresh()
+        self.window.switch_page(19)
 
     def startup_check(self):
         def inspect():
@@ -174,7 +172,8 @@ class RecoveryController(QObject):
             return
         value = outcome["value"]
         self.window.log_signal.emit("Recovery health: " + value["health"]["status"], "info")
-        self.monitor_timer.start(max(10, value["settings"]["monitor_seconds"]) * 1000)
+        if value["settings"].get("monitor_enabled", False):
+            self.monitor_timer.start(max(10, value["settings"]["monitor_seconds"]) * 1000)
         if value["interrupted"]:
             answer = QMessageBox.question(self.window, "Interrupted system modification",
                 "An interrupted system modification was detected. Ghosty Tools has located the associated recovery record.\n\n"
@@ -208,13 +207,12 @@ class RecoveryController(QObject):
         return True
 
 
-class RecoveryCentre(QDialog):
+class RecoveryCentre(QWidget):
     def __init__(self, controller):
         super().__init__(controller.window)
         self.controller = controller
-        self.setWindowTitle("Security · Recovery Centre")
-        self.resize(1060, 720)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(30, 20, 30, 20)
         title = QLabel("Recovery Centre")
         title.setObjectName("PageTitle")
         layout.addWidget(title)
@@ -222,55 +220,67 @@ class RecoveryCentre(QDialog):
         self.health_label.setWordWrap(True)
         layout.addWidget(self.health_label)
         self.history = QTreeWidget()
-        self.history.setHeaderLabels(["Date / Time", "Transaction", "Action / Target", "Risk", "Status", "Recovery"])
+        self.history.setHeaderLabels(["Date / Time", "Transaction", "Action", "Target", "Risk", "Status", "Recovery", "Rollback"])
         self.history.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
+        self.history.setMinimumHeight(240)
         layout.addWidget(self.history, 1)
-        row = QHBoxLayout()
-        for label, callback in (("Refresh", self.refresh), ("Roll Back", self.rollback),
+        row = QGridLayout()
+        for index, (label, callback) in enumerate((("Refresh", self.refresh), ("Roll Back", self.rollback),
                 ("View Details", self.details), ("Verify Current State", self.verify),
                 ("Compare / Dry Run", self.assess), ("Export", self.export), ("Delete", self.delete),
-                ("Cancel Pending", self.cancel_pending)):
+                ("Cancel Pending", self.cancel_pending), ("Acknowledge Manual Recovery", self.acknowledge))):
             button = QPushButton(label)
             button.clicked.connect(callback)
-            row.addWidget(button)
+            row.addWidget(button, index // 3, index % 3)
         layout.addLayout(row)
         self.profile_box = QComboBox()
         self.profile_box.addItems(hardening_profiles())
-        profiles = QHBoxLayout()
-        profiles.addWidget(QLabel("Security profile"))
-        profiles.addWidget(self.profile_box)
+        profiles = QGridLayout()
+        profiles.addWidget(QLabel("Security profile"), 0, 0)
+        profiles.addWidget(self.profile_box, 0, 1)
         preview = QPushButton("Select Actions / Preview")
         preview.clicked.connect(self.profile)
-        profiles.addWidget(preview)
+        profiles.addWidget(preview, 1, 0)
         save_group = QPushButton("Group Selected Records")
         save_group.clicked.connect(self.group_records)
-        profiles.addWidget(save_group)
+        profiles.addWidget(save_group, 1, 1)
+        saved = QPushButton("View / Export Recovery Groups")
+        saved.clicked.connect(self.saved_groups)
+        profiles.addWidget(saved, 2, 0, 1, 2)
         layout.addLayout(profiles)
-        settings = QHBoxLayout()
+        settings = QGridLayout()
         self.restore_points = QCheckBox("Create Windows Restore Point Before Major Changes")
-        settings.addWidget(self.restore_points)
+        settings.addWidget(self.restore_points, 0, 0, 1, 2)
         self.watchdog_seconds = QSpinBox()
         self.watchdog_seconds.setRange(10, 600)
         self.watchdog_seconds.setSuffix(" s")
-        settings.addWidget(QLabel("Connectivity confirmation"))
-        settings.addWidget(self.watchdog_seconds)
+        settings.addWidget(QLabel("Connectivity confirmation"), 1, 0)
+        settings.addWidget(self.watchdog_seconds, 1, 1)
         self.retention_days = QSpinBox()
         self.retention_days.setRange(1, 3650)
         self.retention_days.setSuffix(" days")
-        settings.addWidget(QLabel("Retention"))
-        settings.addWidget(self.retention_days)
-        save = QPushButton("Save Settings")
-        save.clicked.connect(self.save_settings)
-        settings.addWidget(save)
+        settings.addWidget(QLabel("Retention"), 2, 0)
+        settings.addWidget(self.retention_days, 2, 1)
+        self.monitor_enabled = QCheckBox("Enable background recovery validation")
+        settings.addWidget(self.monitor_enabled, 3, 0, 1, 2)
+        self.monitor_seconds = QSpinBox()
+        self.monitor_seconds.setRange(10, 36500)
+        self.monitor_seconds.setSuffix(" s")
+        settings.addWidget(QLabel("Background validation interval"), 4, 0)
+        settings.addWidget(self.monitor_seconds, 4, 1)
+        self.save_settings_button = QPushButton("Save Settings")
+        self.save_settings_button.setEnabled(False)
+        self.save_settings_button.clicked.connect(self.save_settings)
+        settings.addWidget(self.save_settings_button, 5, 0, 1, 2)
         layout.addLayout(settings)
-        mode = QHBoxLayout()
-        for label, callback in (("Enable Recovery Safe Mode", self.safe_mode),
+        mode = QGridLayout()
+        for index, (label, callback) in enumerate((("Enable Recovery Safe Mode", self.safe_mode),
                                 ("Validate and Leave Safe Mode", self.leave_safe_mode),
                                 ("Review Retention Cleanup", self.retention),
-                                ("Connectivity Working", self.confirm_connectivity)):
+                                ("Connectivity Working", self.confirm_connectivity))):
             button = QPushButton(label)
             button.clicked.connect(callback)
-            mode.addWidget(button)
+            mode.addWidget(button, index // 2, index % 2)
         layout.addLayout(mode)
         self.notice = QLabel("Recovery restores captured configuration. Process/session data and irreversible changes may require manual recovery.")
         self.notice.setWordWrap(True)
@@ -304,6 +314,7 @@ class RecoveryCentre(QDialog):
     def _loaded(self, outcome):
         if "error" in outcome:
             self.health_label.setText("Recovery health: Fault — " + outcome["error"])
+            self.save_settings_button.setEnabled(False)
             return
         data = outcome["value"]
         health = data["health"]
@@ -315,14 +326,27 @@ class RecoveryCentre(QDialog):
             status = record["status"]
             if record.get("connectivity_confirmed") is False:
                 status += " · Awaiting connectivity confirmation"
-            item = QTreeWidgetItem([when, record["transaction_id"], record["label"], record["risk"], status, capability])
+            if capability == "Recovery Unavailable":
+                available = "Unavailable"
+            elif record["status"] == "Recovered":
+                available = "Already Recovered"
+            elif record["status"] in {"Prepared", "Cancelled"}:
+                available = "No executed changes"
+            elif capability == "Fully Recoverable":
+                available = "Assessment / Roll Back"
+            else:
+                available = "Partial / Manual Review"
+            item = QTreeWidgetItem([when, record["transaction_id"], record["label"], target, record["risk"], status, capability, available])
             item.setData(0, Qt.ItemDataRole.UserRole, record["transaction_id"])
-            item.setToolTip(2, target)
+            item.setToolTip(3, target)
             self.history.addTopLevelItem(item)
         self.restore_points.setChecked(data["settings"]["restore_points"])
         self.watchdog_seconds.setValue(data["settings"]["watchdog_seconds"])
         self.retention_days.setValue(data["settings"]["retention_days"])
-        for column in (0, 3, 4):
+        self.monitor_enabled.setChecked(data["settings"].get("monitor_enabled", False))
+        self.monitor_seconds.setValue(data["settings"]["monitor_seconds"])
+        self.save_settings_button.setEnabled(True)
+        for column in (0, 4, 5, 7):
             self.history.resizeColumnToContents(column)
 
     def show_data(self, title, outcome):
@@ -420,8 +444,55 @@ class RecoveryCentre(QDialog):
 
     def save_settings(self):
         values = {"restore_points": self.restore_points.isChecked(), "retention_days": self.retention_days.value(),
-                  "watchdog_seconds": self.watchdog_seconds.value()}
-        self.controller.submit(lambda: self.controller.provider().configure(**values))
+                  "watchdog_seconds": self.watchdog_seconds.value(), "monitor_seconds": self.monitor_seconds.value(),
+                  "monitor_enabled": self.monitor_enabled.isChecked()}
+        def finished(outcome):
+            if "error" not in outcome:
+                self.controller.monitor_timer.stop()
+                if values["monitor_enabled"]:
+                    self.controller.monitor_timer.start(values["monitor_seconds"] * 1000)
+            self.controller._report(outcome)
+        self.controller.submit(lambda: self.controller.provider().configure(**values), finished)
+
+    def acknowledge(self):
+        transaction = self.selected()
+        if not transaction:
+            return
+        note, ok = QInputDialog.getMultiLineText(self, "Acknowledge manual recovery",
+            "Describe your manual recovery or accepted remaining changes.\n"
+            "This records your acknowledgement; it does not mark restoration as verified.\n"
+            "Fully recoverable changes must be restored first.")
+        if ok and note.strip():
+            self.controller.submit(lambda: self.controller.provider().acknowledge_manual_recovery(
+                transaction, note.strip(), confirmed=True))
+
+    def saved_groups(self):
+        self.controller.submit(lambda: self.controller.provider().settings()["profiles"], self._choose_group)
+
+    def _choose_group(self, outcome):
+        if "error" in outcome:
+            self.show_data("Recovery groups", outcome)
+            return
+        names: list[str] = sorted(str(name) for name in outcome["value"])
+        if not names:
+            QMessageBox.information(self, "Recovery groups", "Select history records and use Group Selected Records to save a group.")
+            return
+        name, ok = QInputDialog.getItem(self, "Recovery groups", "Choose a saved recovery group:", names, 0, False)
+        if ok:
+            self.controller.submit(lambda: self.controller.provider().profile_details(name),
+                                   lambda result: self._show_group(name, result))
+
+    def _show_group(self, name, outcome):
+        self.show_data("Recovery group: " + name, outcome)
+        if "error" in outcome:
+            return
+        if QMessageBox.question(self, "Export recovery group", "Export this recovery group? It can contain usernames, network addresses and file paths.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        destination, _ = QFileDialog.getSaveFileName(self, "Export recovery group", "recovery-group.json", "JSON (*.json)")
+        if destination:
+            self.controller.submit(lambda: self.controller.provider().export_profile(name, Path(destination), confirmed_sensitive=True))
 
     def safe_mode(self):
         self.controller.submit(lambda: self.controller.provider().enter_safe_mode("Enabled explicitly from Recovery Centre"))
