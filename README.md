@@ -14,15 +14,15 @@ Official Website: [ghostyware.com](https://ghostyware.com)
 Ghosty Tools is a high-performance, modular utility designed to secure and optimize your Windows, Linux, and macOS environments. Built with a focus on **Security First**, it combines system maintenance, security auditing, and professional-grade password management into a single, sleek interface.
 
 <!-- whats-new:start -->
-## 🆕 What's New in v8.0.11
+## 🆕 What's New in v8.0.12
 
 ### Changes
 
-- Add vault recovery and account management (c097008)
+- Add authenticator and system recovery tools (c299c11)
 
-**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.10...v8.0.11
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.11...v8.0.12
 
-[Release details](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.11) · [Release history](CHANGELOG.md)
+[Release details](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.12) · [Release history](CHANGELOG.md)
 <!-- whats-new:end -->
 
 ## ✨ Features
