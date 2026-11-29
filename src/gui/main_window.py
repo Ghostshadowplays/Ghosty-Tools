@@ -58,6 +58,7 @@ from src.core.system_tools_installer import SystemToolsInstaller, ToolCategory
 from src.core.security_scanner import SecurityScanner
 from src.core.update_manager import UpdateManager, UpdateWorker
 from src.core.diagnostics import Diagnostics
+from src.core.gpu_telemetry import GpuSampler, percentage
 from src.gui.dialogs import MasterPasswordDialog, HostsEditorDialog, AppearanceDialog, UpdateDialog, TidyDesktopDialog, GameCompatibilityDialog
 from src.gui.dashboard import DashboardPage, DashboardCard, PageHeader, NavButton, NotificationBanner, WorkspaceStack
 from src.gui.icons import tool_icon
@@ -239,8 +240,11 @@ class GhostyTool(QMainWindow):
         self.usage_timer.timeout.connect(self.update_system_usage)
         self.usage_timer.start(2000)
         self.sensor_timer = QTimer()
+        self.gpu_sampler = GpuSampler()
         self.sensor_timer.timeout.connect(self.update_sensor_panel)
         self.sensor_timer.start(2000)
+        QTimer.singleShot(100, self.update_sensor_panel)
+        QApplication.instance().aboutToQuit.connect(self._stop_sensor_polling)
 
     def _load_json(self, path, default):
         try:
@@ -908,9 +912,26 @@ class GhostyTool(QMainWindow):
     def update_sensor_panel(self):
         if hasattr(self, "sensor_worker") and self.sensor_worker.isRunning():
             return
-        self.sensor_worker = SensorWorker()
+        self.sensor_worker = SensorWorker(self.gpu_sampler)
         self.sensor_worker.finished.connect(self._on_sensors_ready)
+        self.sensor_worker.gpu_ready.connect(self._on_gpu_ready)
         self.sensor_worker.start()
+
+    def _on_gpu_ready(self, reading):
+        value = percentage(reading.get("utilization")) if isinstance(reading, dict) else None
+        details = reading.get("details", "GPU load is unavailable") if isinstance(reading, dict) else "GPU load is unavailable"
+        if value is None:
+            self.dashboard.gpu_card.set_unavailable(details)
+        else:
+            self.dashboard.gpu_card.set_reading(value, details)
+
+    def _stop_sensor_polling(self):
+        self.sensor_timer.stop()
+        worker = getattr(self, "sensor_worker", None)
+        if worker is not None and worker.isRunning() and not worker.wait(5000):
+            return False
+        self.gpu_sampler.close()
+        return True
 
     def _on_sensors_ready(self, sensors):
         if not hasattr(self, "sensor_label"):
@@ -955,20 +976,6 @@ class GhostyTool(QMainWindow):
         self.sensor_label.setStyleSheet("color: #d4d4d4; font-family: 'Consolas'; font-size: 11px;")
         self.sensor_label.setText("<br>".join(lines))
         self.sensor_label.setTextFormat(Qt.TextFormat.RichText)
-
-        # Update Dashboard GPU card with whatever GPU load sensor is available
-        gpu_load_val = None
-        for name, info in sensors.items():
-            if "gpu" in name.lower() and ("core" in name.lower() or "load" in name.lower()):
-                gpu_load_val = info["value"]
-                break
-        if gpu_load_val is not None:
-            try:
-                val = int(float(str(gpu_load_val).split()[0]))
-                self.dashboard.gpu_card.set_reading(val, "GPU sensor load")
-            except:
-                pass
-
 
     def _install_lhm_winget(self):
         """Install LibreHardwareMonitor silently via winget, with terminal feedback."""
@@ -5633,6 +5640,11 @@ rm -- "$0"
             if hasattr(self, "recovery_controller") and not self.recovery_controller.close():
                 event.ignore()
                 QMessageBox.information(self, "Recovery task running", "Wait for the active recovery task to finish before closing Ghosty Tools.")
+                return
+            if not self._stop_sensor_polling():
+                event.ignore()
+                self.sensor_timer.start(2000)
+                QMessageBox.warning(self, "Sensor query running", "The display driver has not finished its sensor query. Wait a moment, then close Ghosty Tools again.")
                 return
             event.accept()
 

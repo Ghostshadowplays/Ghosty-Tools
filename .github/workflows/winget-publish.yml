@@ -84,14 +84,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Both the published Windows executable and checksum are required.' }
 
       - name: Set up Python for manifest generation
+        id: python
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
       - name: Generate the version folder and all three manifests
         id: manifests
+        env:
+          PYTHON_EXECUTABLE: ${{ steps.python.outputs.python-path }}
         run: |
-          python .github/scripts/update-winget-manifests.py `
+          & $env:PYTHON_EXECUTABLE .github/scripts/update-winget-manifests.py `
             --version $env:RELEASE_TAG --repository $env:RELEASE_REPOSITORY `
             --installer "$env:RUNNER_TEMP/winget-release-assets/GhostyTools-Windows-x64.exe" `
             --checksum "$env:RUNNER_TEMP/winget-release-assets/GhostyTools-Windows-x64.exe.sha256" `
@@ -198,13 +201,14 @@ jobs:
           VALIDATION_RESULT: ${{ steps.validate.outcome }}
           INSTALLATION_RESULT: ${{ steps.install.outcome }}
           VERIFICATION_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          PYTHON_EXECUTABLE: ${{ steps.python.outputs.python-path }}
         run: |
           $arguments = @('.github/scripts/update-winget-checklist.py', '--manifest-directory', $env:MANIFEST_DIRECTORY,
             '--version', $env:RELEASE_TAG.Substring(1), '--run-url', $env:VERIFICATION_RUN)
           if ($env:WINGET_PULL_NUMBER) { $arguments += @('--pull-number', $env:WINGET_PULL_NUMBER) }
           if ($env:VALIDATION_RESULT -eq 'success') { $arguments += '--validated' }
           if ($env:INSTALLATION_RESULT -eq 'success') { $arguments += '--installed' }
-          & python @arguments
+          & $env:PYTHON_EXECUTABLE @arguments
           if ($LASTEXITCODE -ne 0) { throw 'WinGet checklist verification/update failed; review the PR before retrying.' }
 
       - name: Report validation result

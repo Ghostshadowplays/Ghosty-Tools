@@ -20,7 +20,7 @@ END = "<!-- ghosty-winget-verification:end -->"
 
 
 class GitHub:
-    def __init__(self, token):
+    def __init__(self, token: str | None):
         if not token or not token.strip():
             raise ValueError("A WinGet submission token is required to update the PR checklist")
         self.token = token
@@ -60,15 +60,17 @@ def scalar(document, field):
     return values[0].strip()
 
 
-def normalized(document):
+def normalized(document: str) -> str:
     return document.lstrip("\ufeff").replace("\r\n", "\n").rstrip("\n") + "\n"
 
 
-def set_item(body, prefix, label, checked):
+def set_item(body: str, prefix: str, label: str, checked: bool) -> str:
     pattern = rf"(?m)^- \[[ xX]\] {re.escape(prefix)}[^\r\n]*\r?$"
-    if len(re.findall(pattern, body)) != 1:
+    found = list(re.finditer(pattern, body))
+    if len(found) != 1:
         raise RuntimeError(f"WinGet PR template changed around '{prefix}'; checklist was not overwritten")
-    return re.sub(pattern, lambda _: f"- [{'x' if checked else ' '}] {label}", body)
+    match = found[0]
+    return body[:match.start()] + f"- [{'x' if checked else ' '}] {label}" + body[match.end():]
 
 
 def cla_result(client, sha):
@@ -116,6 +118,9 @@ def update_checklist(client, directory, version, run_url, *, number=None, valida
     actor = client.request("user")
     if not pull or not actor or pull["user"]["login"].casefold() != actor["login"].casefold():
         raise RuntimeError("The submission token must belong to the author of this WinGet PR")
+    if pull.get("merged") and pull.get("base", {}).get("repo", {}).get("full_name") == "microsoft/winget-pkgs":
+        return {"published": True, "url": f"https://github.com/microsoft/winget-pkgs/pull/{number}",
+                "message": "This PR has already merged; its checklist no longer needs updating"}
     if pull.get("state") != "open" or pull.get("base", {}).get("repo", {}).get("full_name") != "microsoft/winget-pkgs":
         raise RuntimeError("Only an open submission to microsoft/winget-pkgs can be updated")
     sha = pull["head"]["sha"]
@@ -174,7 +179,7 @@ def update_checklist(client, directory, version, run_url, *, number=None, valida
     if START in body or END in body:
         if body.count(START) != 1 or body.count(END) != 1 or body.index(START) > body.index(END):
             raise RuntimeError("Malformed automated verification markers; description was not overwritten")
-        body = re.sub(re.escape(START) + r"[\s\S]*?" + re.escape(END), lambda _: note, body)
+        body = body[:body.index(START)] + note + body[body.index(END) + len(END):]
     else:
         body = body.rstrip() + "\n\n" + note + "\n"
     if body != previous:

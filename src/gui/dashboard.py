@@ -238,6 +238,13 @@ class MonitorCard(DashboardCard):
         if details is not None:
             self.details_label.setText(details)
 
+    def set_unavailable(self, details):
+        self.value_label.setText("—")
+        self.details_label.setText(details)
+        self.bar.setValue(0)
+        self.sparkline.samples.clear()
+        self.sparkline.update()
+
 
 class DashboardPage(QWidget):
     def __init__(self, parent=None):
@@ -333,7 +340,7 @@ class DashboardPage(QWidget):
         self.cpu_card = MonitorCard("Processor", "#78e6c4")
         self.mem_card = MonitorCard("Memory", "#93b8f5")
         self.gpu_card = MonitorCard("Graphics", "#c5adf3")
-        self.gpu_card.details_label.setText("Waiting for a GPU sensor")
+        self.gpu_card.details_label.setText("Reading GPU load from the display driver…")
         for card in (self.cpu_card, self.mem_card, self.gpu_card):
             monitors.addWidget(card, 1)
         self.layout.addLayout(monitors)

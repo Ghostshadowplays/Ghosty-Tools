@@ -668,35 +668,32 @@ class ReleaseInfoWorker(QThread):
 
 class SensorWorker(QThread):
     finished = pyqtSignal(object)
+    gpu_ready = pyqtSignal(object)
+
+    def __init__(self, gpu_sampler=None, parent=None):
+        super().__init__(parent)
+        self.gpu_sampler = gpu_sampler
     
     def run(self):
+        from src.core.gpu_telemetry import parse_lhm_tree
+        sensors = {}
         try:
-            r = requests.get("http://localhost:8085/data.json", timeout=2)
-            data = r.json()
-
-            sensors = {}
-            # LHM API uses nested "Children" throughout — leaf nodes (no children)
-            # with a non-dash "Value" are the actual sensor readings.
-            def walk(node, group=""):
-                children = node.get("Children", [])
-                if children:
-                    for child in children:
-                        walk(child, node.get("Text", group))
-                else:
-                    val = node.get("Value", "-")
-                    if val and val != "-":
-                        name = node.get("Text", "")
-                        if name:
-                            sensors[name] = {
-                                "value": val,
-                                "type": group,
-                                "unit": ""
-                            }
-
-            walk(data)
-            self.finished.emit(sensors if sensors else None)
-        except:
-            self.finished.emit(None)
+            with requests.Session() as session:
+                session.trust_env = False
+                response = session.get("http://127.0.0.1:8085/data.json", timeout=1, allow_redirects=False)
+                response.raise_for_status()
+                if len(response.content) <= 2 * 1024 * 1024:
+                    sensors = parse_lhm_tree(response.json())
+        except (requests.RequestException, ValueError, TypeError):
+            pass
+        if self.gpu_sampler is not None:
+            try:
+                reading = self.gpu_sampler.sample(sensors)
+            except Exception:
+                logger.debug("GPU telemetry could not be collected", exc_info=True)
+                reading = {"utilization": None, "details": "GPU telemetry could not be read; the display driver may not expose load counters."}
+            self.gpu_ready.emit(reading)
+        self.finished.emit(sensors or None)
 
 class SpecsWorker(QThread):
     finished = pyqtSignal(str)

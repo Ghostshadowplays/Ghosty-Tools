@@ -41,7 +41,7 @@ class GitHubFixture:
         self.actor = {"login": "Publisher"}
         self.files = [{"filename": f"manifests/g/Ghostshadowplays/GhostyTools/8.0.11/{name}", "status": "added"}
                       for name in checklist.MANIFESTS]
-        self.checks = [{"id": 12, "name": "license/cla", "app": {"slug": "microsoft-github-policy-service"},
+        self.checks: list[dict] = [{"id": 12, "name": "license/cla", "app": {"slug": "microsoft-github-policy-service"},
                        "head_sha": self.sha, "status": "completed", "conclusion": "success"}]
         self.issues = [{"number": 123, "title": "New version: Ghostshadowplays.GhostyTools version 8.0.11"}]
         self.patches = []
@@ -182,4 +182,9 @@ class ChecklistTests(unittest.TestCase):
         self.github.issues.clear()
         self.github.published = True
         self.assertTrue(self.update(number=None)["published"])
+        self.assertEqual(self.github.patches, [])
+
+    def test_pr_merged_between_submission_and_checklist_update_needs_no_edit(self):
+        self.github.pull.update(state="closed", merged=True)
+        self.assertTrue(self.update()["published"])
         self.assertEqual(self.github.patches, [])

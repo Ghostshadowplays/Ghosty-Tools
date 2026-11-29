@@ -121,3 +121,52 @@ IDE analysis: **working**, four source files submitted:
 `.github/scripts/submit-winget.ps1`, and `tests/test_winget_release.py`.
 Diagnostics fixed: none reported. Final result: **incomplete coverage**; the
 IDE returned an empty batch without accounting for each requested file.
+
+## WinGet checklist, interpreter and GPU follow-up
+
+- PR checklist automation checks that the current PR contains the exact tested
+  three-file manifest bundle, rechecks duplicates and links the Actions run.
+  Microsoft's successful `license/cla` check for the current commit is required
+  before ticking the CLA item. It does not sign agreements. Unverified items
+  remain unchecked, and an already merged PR is left alone. All API writes were
+  simulated in development; no PR description was edited from this workspace.
+- The workflow uses `setup-python`'s absolute executable path before and after
+  preparing WinGet. A regression test puts a failing WindowsApps-style Python
+  alias first on PATH and confirms the selected interpreter still executes.
+- Graphics telemetry now reads native Windows GPU engine counters with an
+  NVIDIA CLI fallback. LibreHardwareMonitor is optional for the card, and its
+  duplicate clock/temperature/load names are preserved separately. Readings
+  stay in a background worker; unavailable values clear stale graphics instead
+  of becoming fabricated zeroes. The existing card/theme is reused.
+- A native read-only sample on this Windows machine returned valid GPU usage
+  from the PDH counters. No hardware configuration, drivers or services were
+  changed. Other drivers can expose different capabilities; unavailable data
+  is reported explicitly.
+
+Verification: the full suite ran **224 tests: 223 passed, one optional screenshot
+test skipped**. After final defensive changes, the 9 GPU and 12 checklist tests
+also passed. Workflow/actionlint, native manifest validation, PowerShell parsing,
+and the syntax/undefined-name scan passed.
+
+IDE analysis: **working**, 11 source files submitted across batches:
+
+```text
+.github/workflows/winget-publish.yml
+.github/scripts/submit-winget.ps1
+.github/scripts/update-winget-checklist.py
+src/core/gpu_telemetry.py
+src/core/workers.py
+src/gui/dashboard.py
+src/gui/main_window.py
+tests/test_gpu_telemetry.py
+tests/test_gui_workspace.py
+tests/test_winget_checklist.py
+tests/test_winget_release.py
+```
+
+Diagnostics fixed: checklist string/regex return typing and heterogeneous test
+fixture typing. Final result: **incomplete / remaining diagnostics**. The large
+`main_window.py` timed out including an isolated retry; some IDE batches report
+partial results or omit clean files. Existing Qt override warnings and warnings
+in unrelated worker process/speed-test/setup code remain. No inspections were
+disabled and no commit was created.

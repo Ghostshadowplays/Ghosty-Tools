@@ -465,6 +465,22 @@ class WorkspaceTests(unittest.TestCase):
         card.close()
         card.deleteLater()
 
+    def test_graphics_card_updates_without_lhm_and_clears_stale_or_invalid_values(self):
+        card = self.window.dashboard.gpu_card
+        self.window._on_gpu_ready({"utilization": 37.5, "details": "Windows GPU engines"})
+        self.assertEqual(card.value_label.text(), "37%")
+        self.assertIn("Windows GPU", card.details_label.text())
+        self.window._on_sensors_ready({"GPU Core": {"value": "85 °C", "type": "Temperatures"}})
+        self.assertEqual(card.value_label.text(), "37%")
+        self.window._on_gpu_ready({"utilization": None, "details": "Driver counter unavailable"})
+        self.assertEqual(card.value_label.text(), "—")
+        self.assertEqual(len(card.sparkline.samples), 0)
+        self.assertIn("unavailable", card.details_label.text())
+        self.window._on_gpu_ready({"utilization": 0, "details": "Idle GPU"})
+        self.assertEqual(card.value_label.text(), "0%")
+        self.window._on_gpu_ready({"utilization": float("nan"), "details": "Invalid sample"})
+        self.assertEqual(card.value_label.text(), "—")
+
     def test_new_theme_default_and_saved_custom_colours(self):
         settings = Path(self.temp.name) / "theme-test.json"
         manager = ThemeManager(str(settings))

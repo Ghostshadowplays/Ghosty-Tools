@@ -143,7 +143,7 @@ secret must contain a GitHub **classic** personal access token with the
 [Microsoft's token instructions](https://github.com/microsoft/winget-create/blob/main/doc/token.md).
 The normal repository `GITHUB_TOKEN` cannot open a submission in Microsoft's
 repository. The workflow supplies the secret through
-`WINGET_CREATE_GITHUB_TOKEN` during the credential check and submission steps,
+`WINGET_CREATE_GITHUB_TOKEN` during credential checking, submission and PR checklist updates,
 never as a command argument.
 Do not put the token in a manifest or commit it to the repository.
 
@@ -206,3 +206,23 @@ manually, enter its tag and leave **submit** unchecked. Check **submit** to
 retry only the WinGet stage of an already published release. A successful
 submission opens a PR; Microsoft's checks and merge determine when that version
 becomes available through the public WinGet source.
+
+After submission, the workflow completes the PR checklist from its recorded
+results. It confirms the PR contains exactly the same three manifest files that
+were tested, checks for other open submissions, and ticks validation,
+installation and schema items only when the corresponding runner steps passed.
+It links the Actions run as evidence and names the actual declared manifest
+schema, which may differ from the latest schema mentioned in Microsoft's template.
+
+The **Signed the Contributor License Agreement** item is checked only after
+Microsoft's `license/cla` check succeeds for the PR's current commit. A pending,
+failed, skipped or untrusted check leaves it unchecked. The workflow waits up to
+two minutes for the CLA bot; it never signs or accepts an agreement. If Microsoft
+requires a signature, complete that one-time action through its CLA link, then
+rerun **Publish to WinGet** for the same tag. Existing matching PRs are updated
+without another submission. Description text and unrelated checklist items are
+preserved. Checklist updates require a PAT belonging to the PR author.
+
+The workflow calls the exact `python-path` returned by `actions/setup-python`
+for both manifest generation and checklist updating. Adding WindowsApps for
+WinGet therefore cannot redirect these calls to the Microsoft Store Python alias.

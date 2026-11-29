@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -147,6 +148,25 @@ class WinGetManifestTests(unittest.TestCase):
         assert winget is not None
         process = subprocess.run([winget, "validate", str(self.generate())], capture_output=True, timeout=45)
         self.assertEqual(process.returncode, 0, process.stdout.decode("utf-8", errors="replace") + process.stderr.decode("utf-8", errors="replace"))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 required")
+    def test_workflow_uses_setup_python_path_when_store_alias_is_first_on_path(self):
+        workflow = (ROOT / ".github/workflows/winget-publish.yml").read_text()
+        self.assertEqual(workflow.count("PYTHON_EXECUTABLE: ${{ steps.python.outputs.python-path }}"), 2)
+        self.assertIn("& $env:PYTHON_EXECUTABLE .github/scripts/update-winget-manifests.py", workflow)
+        self.assertIn("& $env:PYTHON_EXECUTABLE @arguments", workflow)
+        powershell = shutil.which("pwsh")
+        assert powershell is not None
+        aliases = self.root / "WindowsApps"
+        aliases.mkdir()
+        (aliases / "python.cmd").write_text("@echo Python Store alias invoked\n@exit /b 99\n")
+        (aliases / "python").write_text("#!/bin/sh\nexit 99\n")
+        (aliases / "python").chmod(0o700)
+        process = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command",
+            "& $env:PYTHON_EXECUTABLE -c 'print(123456)'; exit $LASTEXITCODE"], capture_output=True, text=True, timeout=30,
+            env={**os.environ, "PATH": str(aliases) + os.pathsep + os.environ.get("PATH", ""), "PYTHON_EXECUTABLE": sys.executable})
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn("123456", process.stdout)
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 required")
     def test_credentials_prefer_winget_token_allow_release_pat_and_fail_when_empty(self):
