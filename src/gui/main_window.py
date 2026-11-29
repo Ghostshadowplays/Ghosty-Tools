@@ -2186,66 +2186,25 @@ class GhostyTool(QMainWindow):
         self.log_signal.emit("Starting cleanup process...", "info")
         
         def run_cleanup():
-            # Delete files
-            for f_path in selected_files:
-                try:
-                    if os.path.exists(f_path):
-                        os.remove(f_path)
-                        self.log_signal.emit(f"Deleted file: {os.path.basename(f_path)}", "success")
-                except Exception as e:
-                    self.log_signal.emit(f"Failed to delete {f_path}: {e}", "error")
-            
-            # Uninstall apps (Attempt via winget if possible)
-            for app_name in selected_apps:
-                self.log_signal.emit(f"Attempting to uninstall application: {app_name}...", "info")
-                try:
-                    # Search for winget ID first
-                    search_cmd = f'winget search "{app_name}" --exact --source winget'
-                    
-                    # Use a safer way to run the search
-                    from src.utils.helpers import run_command
-                    res = run_command(["powershell", "-NoProfile", "-Command", search_cmd], timeout=30)
-                    
-                    winget_id = None
-                    # Simple parsing of winget search output (first ID column)
-                    lines = res.stdout.splitlines()
-                    for line in lines:
-                        if app_name.lower() in line.lower() and "ID" not in line and "---" not in line:
-                            parts = re.split(r'\s{2,}', line.strip())
-                            if len(parts) >= 2:
-                                winget_id = parts[1]
-                                break
-                    
-                    if winget_id:
-                        uninst_cmd = f'winget uninstall --id {winget_id} --silent --force --accept-source-agreements'
-                        self.log_signal.emit(f"Found Winget ID: {winget_id}. Running silent uninstall...", "debug")
-                        
-                        # Use Popen to capture output if we wanted streaming, but here we just wait
-                        uninst_res = run_command(["powershell", "-NoProfile", "-Command", uninst_cmd], timeout=120)
-                        
-                        # Log output cleanly
-                        if uninst_res.stdout:
-                            for line in uninst_res.stdout.splitlines():
-                                clean_line = line.strip()
-                                if clean_line and clean_line not in ["-", "\\", "|", "/", ".", "??"]:
-                                    self.log_signal.emit(f"[{app_name}] {clean_line}", "debug")
+            from src.core.recovery.integration import removal_operation, run_operations
+            from src.core.recovery.packages import package_operations
+            operations = [removal_operation(path) for path in selected_files]
+            if selected_apps:
+                self.tools_installer.refresh_cache()
+                identifiers = []
+                for name in selected_apps:
+                    identifier = self.tools_installer._winget_installed_cache.get(name.lower())
+                    if not identifier:
+                        raise ValueError(f"An exact installed package ID could not be established for {name}. No selected cleanup was started.")
+                    identifiers.append(identifier)
+                operations.extend(package_operations(identifiers, "uninstall"))
+            return run_operations("Remove selected files and applications", operations)
 
-                        if uninst_res.returncode == 0:
-                            self.log_signal.emit(f"Successfully uninstalled {app_name}.", "success")
-                        else:
-                            msg = f"Uninstallation failed for {app_name} (Code: {uninst_res.returncode})."
-                            if "Edge" in winget_id:
-                                msg += " Note: Microsoft Edge is a system component and may require manual removal."
-                            self.log_signal.emit(msg, "error")
-                    else:
-                        self.log_signal.emit(f"Could not find Winget ID for {app_name}. Please uninstall manually via Control Panel.", "warning")
-                except Exception as e:
-                    self.log_signal.emit(f"Error during uninstallation of {app_name}: {e}", "error")
-            
-            self.log_signal.emit("Cleanup process finished.", "success")
+        def finished(outcome):
+            self.recovery_controller._report(outcome)
             self.scan_cleanup_signal.emit()
 
-        threading.Thread(target=run_cleanup, daemon=True).start()
+        self.recovery_controller.submit(run_cleanup, finished)
 
     def toggle_tools_selection(self, checked):
         state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
@@ -2340,201 +2299,65 @@ class GhostyTool(QMainWindow):
             iterator += 1
 
     def update_all_apps(self):
-        self.log_signal.emit("Checking for updates for all installed applications...", "info")
-        
-        def run_update():
-            try:
-                # Use --silent for non-interactive and --accept-* flags for automation
-                cmd = "winget upgrade --all --silent --accept-package-agreements --accept-source-agreements"
-                self.log_signal.emit(f"Executing: {cmd}", "debug")
-                
-                process = subprocess.Popen(["powershell", "-NoProfile", "-Command", cmd], 
-                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, 
-                                         shell=False, creationflags=CREATE_NO_WINDOW)
-                
-                for line in process.stdout:
-                    try:
-                        text = line.decode('utf-8', errors='replace')
-                    except:
-                        text = line.decode('cp1252', errors='replace')
-                    
-                    for part in text.split('\r'):
-                        clean_line = part.strip()
-                        if clean_line and clean_line not in ["-", "\\", "|", "/", ".", "??"]:
-                            if not re.match(r'^[\.\-\s]+$', clean_line):
-                                self.log_signal.emit(f"[Update All] {clean_line}", "debug")
-                
-                process.wait()
-                # Winget exit codes: 0 = Success, 0x8A15003B (-1978236869) = No updates found
-                if process.returncode == 0:
-                    self.log_signal.emit("Successfully updated all eligible applications.", "success")
-                elif process.returncode in [0x8A15003B, -1978236869]:
-                    self.log_signal.emit("No updates found. All applications are up to date.", "info")
-                else:
-                    self.log_signal.emit(f"Update all process finished with code {process.returncode}", "info")
-                
-                # Refresh status
-                self.check_tools_signal.emit(True)
-                
-            except Exception as e:
-                self.log_signal.emit(f"Error during update all: {e}", "error")
-            finally:
-                QTimer.singleShot(2000, self.progress_bar.hide)
+        self.log_signal.emit("Checking installed WinGet packages before preparing an update preview...", "info")
 
-        threading.Thread(target=run_update, daemon=True).start()
+        def update():
+            from src.core.recovery.integration import get_engine, run_operations
+            from src.core.recovery.packages import package_operations
+            inventory = get_engine().handlers["package.winget.v1"].backend.inventory()
+            identifiers = [row["id"] for row in inventory.values() if row["source"].casefold() == "winget"]
+            if not identifiers:
+                return True, "No installed packages from the WinGet source were found."
+            return run_operations("Check and upgrade installed WinGet packages; manual recovery only", package_operations(identifiers, "upgrade"))
+
+        self.recovery_controller.submit(update, self._package_changes_finished)
 
     def install_tools(self):
-        selected_ids = []
-        iterator = QTreeWidgetItemIterator(self.tools_tree)
-        while iterator.value():
-            item = iterator.value()
-            if item.checkState(0) == Qt.CheckState.Checked:
-                tool_id = item.data(0, Qt.ItemDataRole.UserRole)
-                if tool_id: selected_ids.append(tool_id)
-            iterator += 1
-        
-        if not selected_ids: return
-        
-        self.log_signal.emit(f"Starting installation of {len(selected_ids)} tools...", "info")
-        for tid in selected_ids:
-            tool = self.tools_installer.tools[tid]
-            self.log_signal.emit(f"Queued installation for {tool.name}", "debug")
-            threading.Thread(target=self._install_tool_bg, args=(tool,), daemon=True).start()
+        self._change_selected_packages("install")
 
     def uninstall_tools(self):
-        selected_ids = []
+        self._change_selected_packages("uninstall")
+
+    def _change_selected_packages(self, action):
+        identifiers = []
+        selected_tools = []
         iterator = QTreeWidgetItemIterator(self.tools_tree)
         while iterator.value():
             item = iterator.value()
-            if item.checkState(0) == Qt.CheckState.Checked:
-                tool_id = item.data(0, Qt.ItemDataRole.UserRole)
-                if tool_id:
-                    selected_ids.append(tool_id)
+            tool = self.tools_installer.tools.get(item.data(0, Qt.ItemDataRole.UserRole))
+            if tool is not None and item.checkState(0) == Qt.CheckState.Checked:
+                selected_tools.append(tool)
+                # Catalogue IDs are exact. Fuzzy name detections never select removal targets.
+                if sys.platform == "win32" and not tool.winget_id:
+                    QMessageBox.warning(self, "Package unavailable", f"{tool.name} has no supported exact WinGet identifier. No selected changes were started.")
+                    return
+                identifiers.append(tool.winget_id)
             iterator += 1
-        
-        if not selected_ids:
-            QMessageBox.information(self, "Selection Required", "Please select tools to uninstall.")
+        if not identifiers:
+            QMessageBox.information(self, "Selection Required", "Please select applications first.")
             return
 
-        if QMessageBox.question(self, "Confirm Uninstall", f"Uninstall {len(selected_ids)} selected tools?") != QMessageBox.StandardButton.Yes:
-            return
+        def change():
+            if sys.platform != "win32":
+                from src.core.app_manager import AppManager
+                mapping = {"brave": "brave-browser", "vscode": "code", "7zip": "p7zip-full", "python": "python3",
+                           "chrome": "google-chrome-stable"}
+                method = AppManager.install_app if action == "install" else AppManager.uninstall_app
+                for selected in selected_tools:
+                    result = method(mapping.get(selected.id, selected.id))
+                    if result is None or result.returncode != 0:
+                        return False, f"{action.capitalize()} failed for {selected.name}. Review the package manager output before retrying."
+                return True, f"The package manager completed {action} for the selection."
+            from src.core.recovery.integration import run_operations
+            from src.core.recovery.packages import package_operations
+            return run_operations(f"{action.capitalize()} selected applications", package_operations(identifiers, action))
 
-        if sys.platform == 'win32' and not is_admin():
-            self.log_signal.emit("Warning: Administrator privileges are recommended for tool uninstallation.", "warning")
+        self.recovery_controller.submit(change, self._package_changes_finished)
 
-        self.log_signal.emit(f"Starting uninstallation of {len(selected_ids)} tools...", "info")
-        
-        def run_uninstalls():
-            for tid in selected_ids:
-                tool = self.tools_installer.tools.get(tid)
-                if not tool: continue
-                
-                # Use detected ID if available, otherwise fallback to extracted ID
-                winget_id = getattr(tool, 'detected_winget_id', None) or getattr(tool, 'winget_id', None)
-                
-                if not winget_id:
-                    self.log_signal.emit(f"Could not determine winget ID for {tool.name}. Trying name-based uninstall.", "warning")
-                    uninst_cmd = f'winget uninstall "{tool.name}" --silent --force --accept-source-agreements'
-                else:
-                    uninst_cmd = f'winget uninstall --id "{winget_id}" --silent --force --accept-source-agreements'
-
-                self.log_signal.emit(f"Uninstalling {tool.name}...", "info")
-                self.log_signal.emit(f"Executing: {uninst_cmd}", "debug")
-                
-                def execute_and_log(cmd, name):
-                    proc = subprocess.Popen(["powershell", "-NoProfile", "-Command", cmd], 
-                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, 
-                                           shell=False, creationflags=CREATE_NO_WINDOW)
-                    full_output = []
-                    while True:
-                        line = proc.stdout.readline()
-                        if not line: break
-                        try:
-                            text = line.decode('utf-8', errors='replace')
-                        except:
-                            text = line.decode('cp1252', errors='replace')
-                        
-                        for part in text.split('\r'):
-                            clean = part.strip()
-                            if clean and clean not in ["-", "\\", "|", "/", ".", "??"]:
-                                if not re.match(r'^[\.\-\s]+$', clean):
-                                    full_output.append(clean)
-                                    self.log_signal.emit(f"[{name}] {clean}", "debug")
-                    proc.wait()
-                    return proc.returncode, "\n".join(full_output)
-
-                try:
-                    returncode, output_str = execute_and_log(uninst_cmd, tool.name)
-                    
-                    if returncode == 0:
-                        self.log_signal.emit(f"Successfully uninstalled {tool.name}.", "success")
-                    else:
-                        # Fallback: try uninstalling by name if ID-based fails
-                        if "--id" in uninst_cmd:
-                            self.log_signal.emit(f"ID-based uninstall failed for {tool.name}. Trying name-based fallback...", "warning")
-                            fallback_cmd = f'winget uninstall "{tool.name}" --silent --force --accept-source-agreements'
-                            fb_returncode, fb_output = execute_and_log(fallback_cmd, tool.name)
-                            if fb_returncode == 0:
-                                self.log_signal.emit(f"Successfully uninstalled {tool.name} via name fallback.", "success")
-                                continue
-                            returncode = fb_returncode
-                            output_str = fb_output
-
-                        # Third Fallback: PowerShell Appx/System removal for known Microsoft apps
-                        low_name = tool.name.lower()
-                        low_id = (winget_id or "").lower()
-                        
-                        if any(x in low_name or x in low_id for x in ["teams", "onedrive", "edge", "microsoft", "xbox", "cortana", "office", "skype", "solitaire"]):
-                            self.log_signal.emit(f"Winget methods failed. Trying specialized PowerShell removal for {tool.name}...", "warning")
-                            
-                            ps_fallback = ""
-                            if "teams" in low_name or "teams" in low_id:
-                                ps_fallback = "Get-AppxPackage -AllUsers *Teams* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"
-                            elif "onedrive" in low_name or "onedrive" in low_id:
-                                ps_fallback = 'taskkill /f /im OneDrive.exe; if (Test-Path "$env:SystemRoot\\System32\\OneDriveSetup.exe") { Start-Process -FilePath "$env:SystemRoot\\System32\\OneDriveSetup.exe" -ArgumentList "/uninstall" -Wait }'
-                            elif "edge" in low_name or "edge" in low_id:
-                                # Edge is stubborn; try removing the Appx packages and clearing the installation directory
-                                ps_fallback = "Get-AppxPackage -AllUsers *MicrosoftEdge* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"
-                            elif "cortana" in low_name or "cortana" in low_id:
-                                ps_fallback = "Get-AppxPackage -AllUsers *549981C3F5F10* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"
-                            elif "xbox" in low_name or "xbox" in low_id:
-                                ps_fallback = "Get-AppxPackage -AllUsers *Xbox* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"
-                            elif "solitaire" in low_name or "solitaire" in low_id:
-                                ps_fallback = "Get-AppxPackage -AllUsers *SolitaireCollection* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"
-                            elif "skype" in low_name or "skype" in low_id:
-                                ps_fallback = "Get-AppxPackage -AllUsers *SkypeApp* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"
-                            elif "microsoft" in low_id:
-                                # Generic Appx removal for Microsoft IDs (e.g. Microsoft.WindowsCalculator)
-                                ps_fallback = f"Get-AppxPackage -AllUsers *{winget_id}* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"
-                            elif "microsoft" in low_name:
-                                # Generic Appx removal for Microsoft names (e.g. "Microsoft Photos")
-                                clean_name = tool.name.replace("Microsoft ", "").replace(" ", "")
-                                ps_fallback = f"Get-AppxPackage -AllUsers *{clean_name}* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"
-                            
-                            if ps_fallback:
-                                self.log_signal.emit(f"Executing PowerShell fallback: {ps_fallback}", "debug")
-                                ps_returncode, ps_output = execute_and_log(ps_fallback, tool.name)
-                                if ps_returncode == 0:
-                                    self.log_signal.emit(f"Successfully removed {tool.name} via PowerShell fallback.", "success")
-                                    continue
-                        
-                        error_msg = f"Uninstallation failed for {tool.name} with code {returncode}"
-                        
-                        # Special handling for common errors
-                        if "No installed package found matching input criteria" in output_str:
-                            error_msg += ". This tool was detected but is not managed by Winget (likely installed manually)."
-                        elif "Microsoft.Edge" in (winget_id or "") or returncode == 93:
-                            error_msg += ". Note: Microsoft Edge is a system component protected by Windows."
-                        elif any(x in (winget_id or "").lower() for x in ["microsoft.teams", "microsoft.onedrive", "microsoft.windows"]):
-                            error_msg += ". Note: This is a built-in Windows component and may be protected."
-                        
-                        self.log_signal.emit(error_msg, "error")
-                except Exception as e:
-                    self.log_signal.emit(f"Error uninstalling {tool.name}: {e}", "error")
-            
-            self.check_tools_signal.emit(True)
-
-        threading.Thread(target=run_uninstalls, daemon=True).start()
+    def _package_changes_finished(self, outcome):
+        self.recovery_controller._report(outcome)
+        self.progress_bar.hide()
+        self.check_tools_signal.emit(True)
 
     def _update_item_status_by_id(self, tool_id, is_installed):
         iterator = QTreeWidgetItemIterator(self.tools_tree)
@@ -2546,103 +2369,16 @@ class GhostyTool(QMainWindow):
             iterator += 1
 
     def _install_tool_bg(self, tool):
-        self.log_signal.emit(f"Installing {tool.name}...", "info")
-        for cmd in tool.install_commands:
-            # Check for download command to show progress bar (flexible detection)
-            uri_match = re.search(r'-Uri\s+["\']?([^"\']+)["\']?', cmd, re.IGNORECASE)
-            outfile_match = re.search(r'-OutFile\s+["\']?([^"\']+)["\']?', cmd, re.IGNORECASE)
-            
-            if "Invoke-WebRequest" in cmd and uri_match and outfile_match:
-                url = uri_match.group(1)
-                dest = outfile_match.group(1).replace('$env:USERPROFILE', os.environ['USERPROFILE'])
-                dest = os.path.expandvars(dest)
-                
-                self.log_signal.emit(f"Starting prioritized download for {tool.name}...", "info")
-                
-                is_done = threading.Event()
-                worker = DownloadWorker(url, dest, tool_name=tool.name)
-                worker.output.connect(self.log_to_terminal)
-                
-                def on_finish(success, msg):
-                    if not success:
-                        self.log_signal.emit(f"Download failed for {tool.name}: {msg}", "error")
-                    is_done.set()
-                
-                worker.finished.connect(on_finish)
-                worker.start()
-                is_done.wait()
-                QTimer.singleShot(2000, self.progress_bar.hide)
-                continue
-
-            # Platform translation for Linux
-            if sys.platform != 'win32':
-                if "winget install" in cmd.lower():
-                    pkg = tool.id
-                    # Basic mapping for common tools in the catalog
-                    mapping = {
-                        "brave": "brave-browser", 
-                        "vscode": "code", 
-                        "7zip": "p7zip-full", 
-                        "git": "git", 
-                        "python": "python3", 
-                        "vlc": "vlc",
-                        "chrome": "google-chrome-stable",
-                        "discord": "discord"
-                    }
-                    pkg = mapping.get(tool.id, tool.id)
-                    cmd = f"sudo apt-get install -y {pkg}"
-                elif ".exe" in cmd.lower() or "powershell" in cmd.lower() or "msiexec" in cmd.lower():
-                    self.log_signal.emit(f"Skipping Windows-only command for {tool.name}", "debug")
-                    continue
-
-            self.log_signal.emit(f"Executing: {cmd}", "debug")
-            try:
-                cmd_prefix = ["powershell", "-NoProfile", "-Command"] if sys.platform == 'win32' else ["bash", "-c"]
-                process = subprocess.Popen(cmd_prefix + [cmd], 
-                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, 
-                                         shell=False, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-                
-                output_captured = []
-                while True:
-                    line = process.stdout.readline()
-                    if not line:
-                        break
-                    
-                    try:
-                        text = line.decode('utf-8', errors='replace')
-                    except:
-                        text = line.decode('cp1252', errors='replace')
-
-                    for part in text.split('\r'):
-                        clean_line = part.strip()
-                        if clean_line and clean_line not in ["-", "\\", "|", "/", ".", "??"]:
-                            if not re.match(r'^[\.\-\s]+$', clean_line):
-                                output_captured.append(clean_line)
-                                self.log_signal.emit(f"[{tool.name}] {clean_line}", "debug")
-                
-                process.wait()
-                if process.returncode != 0:
-                    # Check for winget "already installed" or "no upgrade available" which can return code 1 or 0x8A15003B
-                    is_winget = "winget" in cmd.lower()
-                    already_installed = any("already installed" in l.lower() or "no newer package versions" in l.lower() or "no available upgrade" in l.lower() for l in output_captured)
-                    
-                    if is_winget and already_installed:
-                        self.log_signal.emit(f"[{tool.name}] Package is already installed and up to date.", "info")
-                    else:
-                        self.log_signal.emit(f"Command failed for {tool.name} with code {process.returncode}", "error")
-            except Exception as e:
-                self.log_signal.emit(f"Error installing {tool.name}: {e}", "error")
-        self.log_signal.emit(f"Verifying installation for {tool.name}...", "info")
-        self.tools_installer.check_tool_status(tool)
-        if tool.is_installed:
-            self._update_item_status_by_id(tool.id, True)
-            self._brand_tool_installation(tool)
-            self.log_signal.emit(f"Successfully installed {tool.name}", "success")
-        else:
-            self._update_item_status_by_id(tool.id, False)
-            self.log_signal.emit(f"Installation of {tool.name} may have failed or requires restart.", "warning")
-        if tool.post_install_message:
-            self.log_signal.emit(f"[{tool.name}] {tool.post_install_message}", "info")
+        from src.core.app_manager import AppManager
+        if sys.platform == "win32" and not tool.winget_id:
+            self.log_signal.emit(f"No supported exact package ID is available for {tool.name}.", "error")
+            return
+        result = AppManager.install_app(tool.winget_id if sys.platform == "win32" else tool.id)
+        if result is None:
+            self.log_signal.emit(f"Installation is unsupported for {tool.name} on this platform.", "error")
+            return
+        self.log_signal.emit(result.stdout or result.stderr, "info" if result.returncode == 0 else "error")
+        self.check_tools_signal.emit(True)
 
     def _brand_tool_installation(self, tool):
         """Creates a branded shortcut for the installed tool with icon overlay."""
@@ -2911,23 +2647,22 @@ class GhostyTool(QMainWindow):
 
     def run_file_shredder(self):
         file_path = self.shred_path_label.text()
-        if not os.path.exists(file_path): return
-        
-        reply = QMessageBox.warning(self, "Confirm Shredding", 
-                                  "Are you sure? This file will be PERMANENTLY deleted and CANNOT be recovered.",
-                                  QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        
-        if reply == QMessageBox.StandardButton.Yes:
-            from src.core.file_shredder import FileShredder
-            success, msg = FileShredder.shred(file_path)
+        if not os.path.isfile(file_path):
+            return
+        from src.core.file_shredder import FileShredder
+        self.shred_btn.setEnabled(False)
+
+        def finished(outcome):
+            self.recovery_controller._report(outcome)
+            success = "error" not in outcome and outcome.get("value", (False, ""))[0]
             if success:
-                self.log_signal.emit(msg, "success")
-                self.notify_tray("File Shredded", f"Securely deleted: {os.path.basename(file_path)}")
-                self.log_activity(f"Shredded: {os.path.basename(file_path)}")
-                self.shred_path_label.setText("No file selected")
-                self.shred_btn.setEnabled(False)
-            else:
-                self.log_signal.emit(msg, "error")
+                self.notify_tray("File removed", f"Overwritten and deleted: {os.path.basename(file_path)}. Physical erasure is not guaranteed.")
+                self.log_activity(f"Overwritten and deleted: {os.path.basename(file_path)}")
+                if self.shred_path_label.text() == file_path:
+                    self.shred_path_label.setText("No file selected")
+            self.shred_btn.setEnabled(os.path.isfile(self.shred_path_label.text()))
+
+        self.recovery_controller.submit(lambda: FileShredder.shred(file_path), finished)
 
     def run_win_tool(self, tool):
         from src.core.platform_tools.windows import WindowsTools
@@ -2946,8 +2681,7 @@ class GhostyTool(QMainWindow):
                 return
 
         if tool == "gaming":
-            success, msg = WindowsTools.toggle_gaming_mode(True)
-            self.log_signal.emit(msg, "info" if success else "error")
+            self.recovery_controller.submit(lambda: WindowsTools.toggle_gaming_mode(True))
         elif tool == "winget":
             self.log_signal.emit("Fetching WinGet apps list... Please wait.", "info")
             def run_winget():
@@ -2959,8 +2693,7 @@ class GhostyTool(QMainWindow):
             success, msg = WindowsTools.flush_dns()
             self.log_signal.emit(msg, "success" if success else "error")
         elif tool == "spooler":
-            success, msg = WindowsTools.clear_print_spooler()
-            self.log_signal.emit(msg, "success" if success else "error")
+            self.recovery_controller.submit(WindowsTools.clear_print_spooler)
         elif tool == "sfc":
             self.log_signal.emit("Starting System File Check (Verify Only)... This may take a few minutes.", "info")
             # Run in background to avoid freezing UI
@@ -5262,17 +4995,14 @@ rm -- "$0"
         engine = CleanupEngine()
 
         if sys.platform == 'win32':
-            self.log_signal.emit("Cleaning Windows Update cache...", "info")
-            engine.clean_windows_update_cache()
-            self.log_signal.emit("Cleaning CBS logs...", "info")
-            engine.clean_cbs_logs()
-            self.log_signal.emit("Cleaning shader caches...", "info")
-            engine.clean_shader_cache()
-            self._session_deep_clean_done = True
-            self.log_signal.emit("Cleanup completed.", "success")
-            self.notify_tray("Cleanup Complete", "Temporary files and caches cleared successfully.")
-            self.log_activity("Deep cleanup completed")
-            QMessageBox.information(self, "Cleanup", "Deep cleanup completed successfully.")
+            def finished(outcome):
+                self.recovery_controller._report(outcome)
+                success = "error" not in outcome and outcome.get("value", (False, ""))[0]
+                if success:
+                    self._session_deep_clean_done = True
+                    self.notify_tray("Cleanup Complete", "The approved cache changes were applied and verified.")
+                    self.log_activity("Deep cache cleanup completed")
+            self.recovery_controller.submit(engine.clean_disk_caches, finished)
         else:
             pm = self.pkg_manager or 'apt'
             cmd = f"sudo {pm} clean && sudo {pm} autoremove -y"

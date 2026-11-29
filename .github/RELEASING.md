@@ -20,6 +20,11 @@ the release when there are no commits since the latest version tag.
    builds all platforms from the same commit, signs and verifies the Windows
    EXE, and saves build artifacts. After every build and the SBOM succeed, one
    job uploads all eight release assets and publishes the release.
+5. After publishing, `release.yml` calls `winget-publish.yml` directly. It
+   generates the matching WinGet version folder, validates and test-installs
+   the portable package on a hosted Windows runner, then submits its manifests
+   to `microsoft/winget-pkgs`. This direct call also works when GitHub release
+   creation used `GITHUB_TOKEN`.
 
 ## Repository settings
 
@@ -128,3 +133,57 @@ Push these workflow changes to `main` before starting a new run. Rerunning an ol
 failed run uses its original workflow definition, so it will not pick up these
 fixes. If a failed version bump never created its tag, start the monthly workflow
 again to release the next patch version.
+
+## Automatic WinGet submission
+
+Add the repository Actions secret **`WINGET_TOKEN`**. Use a GitHub **classic**
+personal access token with the **`public_repo`** scope, as required by
+[Microsoft's token instructions](https://github.com/microsoft/winget-create/blob/main/doc/token.md).
+The normal repository `GITHUB_TOKEN` cannot open a submission in Microsoft's
+repository. The workflow supplies the secret through
+`WINGET_CREATE_GITHUB_TOKEN` only during submission, never as a command argument.
+Do not put the token in a manifest or commit it to the repository.
+
+`GhostyToolWinget/manifests/g/Ghostshadowplays/GhostyTools/8.0.11` supplies the
+maintained package metadata. For each stable release, the workflow creates a
+fresh output directory such as:
+
+```text
+manifests/g/Ghostshadowplays/GhostyTools/8.0.12/
+  Ghostshadowplays.GhostyTools.installer.yaml
+  Ghostshadowplays.GhostyTools.locale.en-US.yaml
+  Ghostshadowplays.GhostyTools.yaml
+```
+
+It updates `PackageVersion` in all three files, the installer URL and the release
+notes URL. **`InstallerSha256` is calculated from the actual published, signed
+`GhostyTools-Windows-x64.exe`**, then checked against the release's matching
+`.sha256` asset. A stale or mismatched checksum stops the job. The version at
+the release tag must match `config/version.json`; drafts and prereleases are
+rejected. Existing source version directories remain intact. Generated
+manifests are saved in the run's `winget-manifests-<tag>` artifact for 90 days;
+the workflow does not push a generated commit back to `main`.
+
+The runner executes the equivalent of:
+
+```powershell
+winget validate .
+winget install --manifest . --scope user --accept-package-agreements --accept-source-agreements --disable-interactivity
+wingetcreate submit . --no-open
+```
+
+Installation is limited to the disposable runner. It checks the package's
+registration and installed executable checksum, removes that test installation,
+and only then proceeds to submission. The application is not launched.
+
+Retries detect an already published version or an open matching submission.
+They verify its installer URL and hash before skipping it. An authentication,
+rate-limit or API error stops submission. An existing version with a different
+installer hash also stops: do not replace release assets after submitting them
+to WinGet; publish a new application version instead.
+
+To validate an existing release without submitting, run **Publish to WinGet**
+manually, enter its tag and leave **submit** unchecked. Check **submit** to
+retry only the WinGet stage of an already published release. A successful
+submission opens a PR; Microsoft's checks and merge determine when that version
+becomes available through the public WinGet source.

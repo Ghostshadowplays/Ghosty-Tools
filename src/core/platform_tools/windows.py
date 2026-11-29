@@ -1,5 +1,4 @@
 import os
-import subprocess
 import logging
 import sys
 import re
@@ -128,16 +127,11 @@ class WindowsTools(BasePlatformTools):
 
     @staticmethod
     def clear_print_spooler():
-        """Stop print spooler, clear cache, and restart it."""
-        from src.utils.helpers import run_command
-        try:
-            run_command(["net", "stop", "spooler"])
-            spool_path = r"C:\Windows\System32\spool\PRINTERS\*"
-            run_command(["powershell", "-Command", f"Remove-Item -Path '{spool_path}' -Force -ErrorAction SilentlyContinue"])
-            run_command(["net", "start", "spooler"])
-            return True, "Print Spooler reset successfully."
-        except Exception as e:
-            return False, str(e)
+        """Preview and journal print-job removal, preserving the original service state."""
+        from src.core.recovery.integration import run_operations
+        from src.core.recovery.models import Operation
+        return run_operations("Clear print queue", [Operation("cache.service.v1", {"id": "print_spooler"},
+            {"removed": True}, "Remove captured print jobs; interrupted jobs may need to be submitted again")])
 
     @staticmethod
     def check_system_files():

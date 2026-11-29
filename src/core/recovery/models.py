@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from enum import Enum
 import hashlib
 import json
+from typing import Any
 
 
 class RecoveryError(RuntimeError):
@@ -74,7 +75,7 @@ def matches(actual, expected) -> bool:
     return actual == expected
 
 
-def known_partial(actual, original, proposed) -> bool:
+def known_partial(actual: Any, original: Any, proposed: Any) -> bool:
     if isinstance(original, dict) and isinstance(actual, dict) and isinstance(proposed, dict):
         for key in set(actual) | set(original):
             if key not in actual or key not in original:
@@ -152,6 +153,9 @@ class Handler:
     def verify(self, current: dict, expected: dict) -> bool:
         return matches(current, expected)
 
+    def verify_prepared(self, current: dict, desired: dict, original: dict) -> bool:
+        return self.verify(current, desired)
+
     def pending_reboot(self, current: dict, expected: dict) -> bool:
         return False
 
@@ -166,6 +170,10 @@ class Handler:
 
     def resource_identity(self, target: dict) -> dict:
         return target
+
+    def related_resources(self, target: dict) -> list[tuple[str, dict]]:
+        """Additional resources touched by a trusted compound handler."""
+        return []
 
     def classify(self, target: dict, desired: dict) -> tuple[Risk, Capability, bool]:
         return self.risk, self.capability, self.requires_admin

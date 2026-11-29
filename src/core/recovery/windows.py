@@ -795,16 +795,20 @@ def handlers(backend=None, store=None):
     from .accounts import AccountBackend, AccountHandler, AccountPasswordHandler
     accounts = AccountBackend(backend)
     protected_accounts = policy().get("protected_account_sids", [])
+    from .packages import PackageHandler
     result = {"registry.value.v1": RegistryHandler(), "service.config.v1": ServiceHandler(backend),
             "network.dns.v1": DNSHandler(backend), "firewall.profiles.v1": FirewallProfilesHandler(backend),
             "firewall.rule.v1": FirewallRuleHandler(backend), "power.active.v1": PowerPlanHandler(backend),
             "file.hosts.v1": HostsHandler(), "process.stop.v1": ProcessHandler(backend),
             "firewall.enabled.v1": FirewallEnabledHandler(backend), "security.setting.v1": SecuritySettingHandler(backend),
             "port.firewall.v1": PortFirewallHandler(backend),
+            "package.winget.v1": PackageHandler(protected=policy().get("protected_packages", [])),
             "power.cpu_min.v1": PowerSettingHandler(backend), "power.hibernate.v1": HibernationHandler(backend),
             "account.local.v1": AccountHandler(accounts, protected_accounts),
             "account.password.v1": AccountPasswordHandler(accounts, protected_accounts)}
     if store is not None:
         from .files import FileRemovalHandler
+        from .cache_cleanup import ServiceCacheCleanupHandler
         result["file.remove.v1"] = FileRemovalHandler(store)
+        result["cache.service.v1"] = ServiceCacheCleanupHandler(backend, store)
     return result

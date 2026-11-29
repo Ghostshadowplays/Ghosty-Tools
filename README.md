@@ -52,7 +52,7 @@ Ghosty Tools is a high-performance, modular utility designed to secure and optim
 ### 🛡️ Privacy & Security
 - **Privacy Audit:** Scans for privacy-invasive settings and helps disable them.
 - **Browser Privacy Cleaner:** Clear cookies, cache, and history across Chrome, Firefox, Edge, and Safari.
-- **Secure File Shredder:** Permanently delete sensitive files by overwriting them multiple times.
+- **File Shredder:** Overwrite and delete selected files with tracked, non-recoverable operations. Physical erasure on SSDs, snapshots and external copies cannot be guaranteed.
 - **Vulnerability Scanner:** Checks Windows Defender, Firewall, UAC, SMBv1, RDP exposure, Windows Update status, autorun entries, BitLocker, Guest account, and open ports (11 checks on Windows, 5 on Linux).
 
 ### 🖥️ Hardware & Sensors

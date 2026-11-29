@@ -47,6 +47,12 @@ class PrivacyCleaner:
     @staticmethod
     def clean_browser_data(path):
         """Clean data at the specified path."""
+        if sys.platform == "win32":
+            from src.core.recovery.integration import cleanup_paths
+            allowed = {os.path.normcase(os.path.abspath(row["path"])) for row in PrivacyCleaner.get_browser_paths()}
+            if os.path.normcase(os.path.abspath(path)) not in allowed:
+                return False, "Choose a browser cache listed by the privacy audit."
+            return cleanup_paths([path], "Clear selected browser cache")
         try:
             if os.path.exists(path):
                 if os.path.isfile(path):
@@ -65,10 +71,25 @@ class PrivacyCleaner:
         """Run a privacy audit checklist."""
         results = []
         if sys.platform == "win32":
-            # Check for location services, telemetry, etc. (simplified placeholders)
-            results.append({"name": "Location Services", "status": "Enabled", "recommendation": "Disable in Settings > Privacy"})
-            results.append({"name": "Telemetry (DiagTrack)", "status": "Running", "recommendation": "Disable in Services.msc"})
-            results.append({"name": "Advertising ID", "status": "Enabled", "recommendation": "Disable in Settings > Privacy"})
+            from src.core.recovery.windows import RegistryHandler, WindowsBackend
+            for name, setting in (("Location restriction policy", "location"), ("Advertising ID", "advertising_id")):
+                try:
+                    state = RegistryHandler().capture({"id": setting})
+                    if not state["exists"]:
+                        status = "Not configured / current Windows setting unknown"
+                    elif setting == "location":
+                        status = "Location restricted" if state["value"] == 1 else "Location not restricted by this policy"
+                    else:
+                        status = "Enabled" if state["value"] == 1 else "Disabled"
+                    results.append({"name": name, "status": status, "recommendation": "Review the captured setting in Windows Privacy settings"})
+                except Exception:
+                    results.append({"name": name, "status": "Unavailable", "recommendation": "The setting could not be read; no state was assumed"})
+            try:
+                state = WindowsBackend().service_read("DiagTrack")
+                results.append({"name": "Telemetry (DiagTrack)", "status": "Running" if state["running"] else "Stopped",
+                                "recommendation": "Review service dependencies before changing its configuration"})
+            except Exception:
+                results.append({"name": "Telemetry (DiagTrack)", "status": "Unavailable", "recommendation": "Service state could not be read"})
         
         elif sys.platform == "linux":
             results.append({"name": "Automatic Error Reporting", "status": "Likely Enabled", "recommendation": "Check /etc/default/apport"})

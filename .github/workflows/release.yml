@@ -20,6 +20,8 @@ on:
         required: true
       CERT_PASSWORD:
         required: true
+      WINGET_TOKEN:
+        required: false
 
 permissions:
   contents: write
@@ -382,3 +384,13 @@ jobs:
             release-assets/GhostyTools-Linux-x64.deb.sha256
             release-assets/ghostytools-sbom.spdx.json
             release-assets/ghostytools-sbom.spdx.json.sha256
+
+  publish-winget:
+    name: Publish WinGet manifests
+    needs: [metadata, publish]
+    if: needs.metadata.outputs.tag_name != ''
+    uses: ./.github/workflows/winget-publish.yml
+    with:
+      tag_name: ${{ needs.metadata.outputs.tag_name }}
+      submit: true
+    secrets: inherit

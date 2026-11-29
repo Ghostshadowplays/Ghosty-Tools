@@ -14,16 +14,22 @@ This branch adds portable Password Vault recovery, local account management and 
 - View Logs reuses a visible nonmodal window, shows live session activity and refreshes saved-file tails. Logging attaches its file handler even when imported modules configured logging first.
 - Native recovery PowerShell uses Windows module paths, preventing a PowerShell 7 parent environment from breaking Windows PowerShell security-module loading.
 - The watchdog preserves authenticated startup-failure details. Recovery inspection distinguishes matching supported configuration from restoration of irreversible effects.
+- Services has searchable inventory, start/stop/restart and all supported startup types; Ports has listener context, uniquely identified firewall rules and service/process actions through the engine. Remote-access service changes use the connectivity watchdog.
+- Selected-file, browser-cache, shader/launcher-cache and deep-clean actions now use encrypted, bounded file snapshots. Windows Update cache and print-queue cleanup jointly track their service and cache, preserving the original service running state. Hard links, named streams, special filesystem attributes and files without content backups are classified with recovery limits before approval. Overwriting never creates a content backup and never promises physical erasure.
+- Main application install/uninstall/update and selected cleanup paths use exact WinGet IDs, central previews, inventory snapshots, journals and post-action inventory checks. Third-party installer effects are explicitly non-recoverable. Broad name-based removal and automatic Appx removal fallbacks were removed from these paths.
+- WinGet release publication generates a matching version directory and three manifests, using the checksum of the actual published Windows executable. It validates and test-installs only on the hosted runner before submission. See [release instructions](../.github/RELEASING.md#automatic-winget-submission).
 
 ## Remaining before full framework acceptance
 
-1. Migrate and audit every remaining Windows modification path. Legacy maintenance commands in `src/core/workers.py`, cleanup/debloat, installers/uninstallers, broad network resets, disk conversion, some monitoring/process paths and custom automation still need explicit treatment. Existing handler coverage must not be interpreted as application-wide enforcement.
+1. Migrate and audit every remaining Windows modification path. Legacy maintenance commands in `src/core/workers.py`, debloat, third-party monitoring setup, remaining download/shortcut integrations, broad network resets, disk conversion, some process paths and custom automation still need explicit treatment. Existing handler coverage must not be interpreted as application-wide enforcement.
 2. Expand native network recovery beyond the currently supported DNS changes, including supported IP/interface/route restoration and corresponding connectivity tests. Complete firewall-property and scheduled-task/startup coverage where those operations are exposed.
 3. Expand security profile plans. The current Home Lab profile is limited; it is not the complete port/service/network configuration profile from the specification.
 4. Validate destructive changes and recovery in disposable supported Windows VMs: actual account/password policies, services, firewall, network interruption, crash windows, power loss, reboot continuation and frozen application watchdog timeout recovery. Simulated tests and successful helper startup do not establish native rollback correctness.
 5. Complete IDE inspection coverage and resolve relevant remaining diagnostics before any requested commit. Python-level API guards are not a security sandbox against malicious code executing in an elevated process.
 
 ## Validation evidence
+
+The newer cleanup/package/WinGet validation is recorded in [the release-readiness record](RELEASE_READINESS.md). The counts and inspection list below describe the earlier implementation checkpoint.
 
 The full suite ran 125 tests: 124 passed and one optional screenshot export was skipped. After the final defensive refinements, the focused vault tests (14) and account tests (13) also passed. `git diff --check` passed.
 

@@ -1,6 +1,7 @@
 {
   "version": 1,
   "protected_account_sids": [],
+  "protected_packages": ["Microsoft.DesktopAppInstaller", "Microsoft.WindowsDefender", "Microsoft.WindowsTerminal", "Microsoft.EdgeWebView2Runtime"],
   "connectivity_services": ["sshd", "WinRM", "TermService", "SessionEnv", "UmRdpService", "WlanSvc", "Wcmsvc", "RasMan", "RemoteAccess", "Netman", "Dhcp", "Dnscache", "NlaSvc", "nsi"],
   "critical_services": ["WinDefend", "WdNisSvc", "MpsSvc", "BFE", "RpcSs", "DcomLaunch", "EventLog", "Dhcp", "Dnscache", "NlaSvc", "nsi", "wuauserv", "UsoSvc", "WaaSMedicSvc"],
   "blocked_service_stop": ["WinDefend", "WdNisSvc", "MpsSvc", "BFE", "RpcSs", "DcomLaunch", "EventLog", "Dhcp", "Dnscache", "NlaSvc", "nsi"],

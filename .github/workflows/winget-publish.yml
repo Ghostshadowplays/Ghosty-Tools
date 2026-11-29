@@ -1,0 +1,194 @@
+name: Publish to WinGet
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Existing published stable release tag, such as v8.0.12
+        required: true
+        type: string
+      submit:
+        description: Submit to microsoft/winget-pkgs after validation and installation testing
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      tag_name:
+        required: true
+        type: string
+      submit:
+        default: true
+        type: boolean
+    secrets:
+      WINGET_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winget-${{ inputs.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  winget:
+    name: Validate, test and submit WinGet package
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RELEASE_TAG: ${{ inputs.tag_name }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Checkout workflow scripts and package metadata
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Check submission credentials
+        if: inputs.submit
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINGET_CREATE_GITHUB_TOKEN)) {
+            throw 'Add the WINGET_TOKEN repository secret: a classic PAT with public_repo scope.'
+          }
+
+      - name: Download the published stable release and verify its version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw 'Enter a stable release tag such as v8.0.12.'
+          }
+          $json = & gh api "repos/$env:RELEASE_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'The requested GitHub release could not be read.' }
+          $release = $json | ConvertFrom-Json
+          if ($release.draft -or $release.prerelease -or $release.tag_name -cne $env:RELEASE_TAG) {
+            throw 'WinGet publication requires a published stable release.'
+          }
+          $versionJson = & gh api "repos/$env:RELEASE_REPOSITORY/contents/config/version.json?ref=$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'The version file at the release tag could not be read.' }
+          $content = $versionJson | ConvertFrom-Json
+          $configuration = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($content.content)) | ConvertFrom-Json
+          if ($configuration.version -cne $env:RELEASE_TAG) { throw 'Release tag and bundled application version differ.' }
+          $assetDirectory = Join-Path $env:RUNNER_TEMP 'winget-release-assets'
+          New-Item -ItemType Directory -Path $assetDirectory -Force | Out-Null
+          & gh release download $env:RELEASE_TAG --repo $env:RELEASE_REPOSITORY --dir $assetDirectory `
+            --pattern 'GhostyTools-Windows-x64.exe' --pattern 'GhostyTools-Windows-x64.exe.sha256'
+          if ($LASTEXITCODE -ne 0) { throw 'Both the published Windows executable and checksum are required.' }
+
+      - name: Set up Python for manifest generation
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Generate the version folder and all three manifests
+        id: manifests
+        run: |
+          python .github/scripts/update-winget-manifests.py `
+            --version $env:RELEASE_TAG --repository $env:RELEASE_REPOSITORY `
+            --installer "$env:RUNNER_TEMP/winget-release-assets/GhostyTools-Windows-x64.exe" `
+            --checksum "$env:RUNNER_TEMP/winget-release-assets/GhostyTools-Windows-x64.exe.sha256" `
+            --output "$env:RUNNER_TEMP/winget-package" --github-output $env:GITHUB_OUTPUT
+          if ($LASTEXITCODE -ne 0) { throw 'Manifest generation or release checksum verification failed.' }
+
+      - name: Save versioned manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: winget-manifests-${{ inputs.tag_name }}
+          path: ${{ runner.temp }}/winget-package/manifests
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Prepare WinGet on the disposable Windows runner
+        id: setup
+        run: |
+          if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force
+            Import-Module Microsoft.WinGet.Client
+            Repair-WinGetPackageManager -AllUsers -Latest
+          }
+          $env:PATH += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
+          $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
+          if (-not $winget) {
+            $appInstaller = Get-AppxPackage Microsoft.DesktopAppInstaller | Select-Object -First 1
+            if (-not $appInstaller) { throw 'WinGet bootstrap did not register App Installer.' }
+            $env:PATH += ";$($appInstaller.InstallLocation)"
+          }
+          (Get-Command winget.exe -ErrorAction Stop).Source | Split-Path | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+          & winget.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'WinGet could not start.' }
+          & winget.exe settings --enable LocalManifestFiles
+          if ($LASTEXITCODE -ne 0) { throw 'Local manifest testing could not be enabled on this runner.' }
+
+      - name: Validate manifests
+        env:
+          MANIFEST_DIRECTORY: ${{ steps.manifests.outputs.manifest_dir }}
+        run: |
+          Push-Location -LiteralPath $env:MANIFEST_DIRECTORY
+          try {
+            & winget.exe validate .
+            if ($LASTEXITCODE -ne 0) { throw 'winget validate failed.' }
+          } finally { Pop-Location }
+
+      - name: Test local portable installation without launching the application
+        id: install
+        env:
+          MANIFEST_DIRECTORY: ${{ steps.manifests.outputs.manifest_dir }}
+        run: |
+          Push-Location -LiteralPath $env:MANIFEST_DIRECTORY
+          try {
+            & winget.exe install --manifest . --scope user --accept-package-agreements --accept-source-agreements --disable-interactivity
+            if ($LASTEXITCODE -ne 0) { throw 'winget install --manifest failed.' }
+            & winget.exe list --id Ghostshadowplays.GhostyTools --exact --disable-interactivity --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) { throw 'The installed portable package could not be verified.' }
+            $alias = Join-Path $env:LOCALAPPDATA 'Microsoft/WinGet/Links/ghostytools.exe'
+            $installed = Get-FileHash -LiteralPath $alias -Algorithm SHA256
+            $release = Get-FileHash -LiteralPath "$env:RUNNER_TEMP/winget-release-assets/GhostyTools-Windows-x64.exe" -Algorithm SHA256
+            if ($installed.Hash -cne $release.Hash) { throw 'The installed portable executable does not match the published release.' }
+          } finally { Pop-Location }
+
+      - name: Remove the test installation from the runner
+        if: always() && steps.install.outcome != 'skipped' && steps.setup.outcome == 'success'
+        run: |
+          & winget.exe uninstall --id Ghostshadowplays.GhostyTools --exact --scope user --silent --disable-interactivity --accept-source-agreements
+          if ($LASTEXITCODE -ne 0) { throw 'Test package cleanup failed; review the installation result.' }
+
+      - name: Download and verify Microsoft's manifest submission tool
+        if: inputs.submit
+        run: |
+          $directory = Join-Path $env:RUNNER_TEMP 'winget-tools'
+          New-Item -ItemType Directory -Path $directory -Force | Out-Null
+          $tool = Join-Path $directory 'wingetcreate.exe'
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile $tool -TimeoutSec 120
+          $signature = Get-AuthenticodeSignature -LiteralPath $tool
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation(,|$)') {
+            throw 'wingetcreate is not signed with a valid Microsoft certificate.'
+          }
+          $directory | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Set up the manifest creator runtime
+        if: inputs.submit
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Submit once or reuse a matching upstream version or pull request
+        if: inputs.submit
+        env:
+          MANIFEST_DIRECTORY: ${{ steps.manifests.outputs.manifest_dir }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          ./.github/scripts/submit-winget.ps1 -ManifestDirectory $env:MANIFEST_DIRECTORY -Version ($env:RELEASE_TAG.Substring(1))
+
+      - name: Report validation result
+        if: success()
+        env:
+          DID_SUBMIT: ${{ inputs.submit }}
+        run: |
+          "WinGet manifests for $env:RELEASE_TAG passed checksum verification, validation and portable installation testing." >> $env:GITHUB_STEP_SUMMARY
+          "Submission requested: $env:DID_SUBMIT. Generated manifests are saved as a workflow artifact." >> $env:GITHUB_STEP_SUMMARY

@@ -20,6 +20,7 @@ from src.core.update_manager import UpdateManager
 from src.gui.dashboard import MonitorCard
 from src.gui.main_window import GhostyTool
 from src.gui.authenticator import AuthenticatorPage
+from src.gui.recovery_centre import RecoveryController
 from src.utils.theme_manager import ThemeManager
 
 
@@ -74,6 +75,44 @@ class WorkspaceTests(unittest.TestCase):
         self.window.tool_search.clear()
         self.window._filter_navigation("")
         self.window.log_toggle.setChecked(False)
+
+    def test_file_overwrite_is_queued_and_reports_physical_erasure_limit(self):
+        path = Path(self.temp.name) / "disposable-overwrite-fixture"
+        path.write_bytes(b"fixture must not actually be removed")
+        old_label = self.window.shred_path_label.text()
+        self.addCleanup(lambda: self.window.shred_path_label.setText(old_label))
+        self.window.shred_path_label.setText(str(path))
+        with (patch.object(RecoveryController, "submit") as submit,
+              patch.object(RecoveryController, "_report"),
+              patch("src.core.file_shredder.FileShredder.shred", return_value=(True, "Fixture completed")) as shred,
+              patch.object(self.window, "notify_tray") as notify,
+              patch.object(self.window, "log_activity")):
+            self.window.run_file_shredder()
+            shred.assert_not_called()
+            self.assertFalse(self.window.shred_btn.isEnabled())
+            function, callback = submit.call_args.args
+            callback({"value": function()})
+            self.assertIn("Physical erasure is not guaranteed", notify.call_args.args[1])
+            self.assertEqual(self.window.shred_path_label.text(), "No file selected")
+            self.assertTrue(path.exists())
+
+    def test_failed_deep_cleanup_does_not_report_completion(self):
+        from PyQt6.QtWidgets import QMessageBox
+        old_status = getattr(self.window, "_session_deep_clean_done", False)
+        self.addCleanup(setattr, self.window, "_session_deep_clean_done", old_status)
+        self.window._session_deep_clean_done = False
+        with (patch("src.gui.main_window.sys.platform", "win32"),
+              patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+              patch("src.core.cleanup_engine.CleanupEngine.clean_disk_caches", return_value=(False, "Fixture locked file")),
+              patch.object(RecoveryController, "submit") as submit,
+              patch.object(RecoveryController, "_report") as report,
+              patch.object(self.window, "notify_tray") as notify):
+            self.window.run_disk_cleanup()
+            function, callback = submit.call_args.args
+            callback({"value": function()})
+            self.assertFalse(self.window._session_deep_clean_done)
+            notify.assert_not_called()
+            report.assert_called_once()
 
     def test_navigation_keeps_all_page_routes(self):
         self.assertEqual(len(self.window.nav_buttons), 20)

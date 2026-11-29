@@ -303,5 +303,7 @@ class SystemToolsInstaller:
                 # Store in mapping
                 mapping[id_val.lower()] = id_val
                 if name_val:
-                    mapping[name_val.lower()] = id_val
+                    name_key = name_val.lower()
+                    # Ambiguous display names must never choose a removal target.
+                    mapping[name_key] = id_val if name_key not in mapping or mapping[name_key] == id_val else None
         return mapping

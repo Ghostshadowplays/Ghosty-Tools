@@ -1,8 +1,7 @@
 import os
 import sys
 import logging
-import shutil
-from src.utils.helpers import run_command, is_admin
+from src.utils.helpers import is_admin
 
 logger = logging.getLogger(__name__)
 
@@ -19,23 +18,37 @@ class CleanupEngine:
         if not self.is_windows: return False, "Only available on Windows."
         if not is_admin(): return False, "Administrator privileges required."
         
-        try:
-            run_command(["net", "stop", "wuauserv"])
-            path = r"C:\Windows\SoftwareDistribution\Download"
-            self._empty_dir(path)
-            run_command(["net", "start", "wuauserv"])
-            return True, "Windows Update cache cleaned."
-        except Exception as e:
-            return False, str(e)
+        from src.core.recovery.integration import run_operations
+        from src.core.recovery.models import Operation
+        return run_operations("Clean Windows Update download cache", [Operation("cache.service.v1",
+            {"id": "windows_update"}, {"removed": True}, "Clean download cache and preserve the original Windows Update service state")])
 
     def clean_cbs_logs(self):
         if not self.is_windows: return False, "Only available on Windows."
-        path = r"C:\Windows\Logs\CBS"
-        try:
-            self._empty_dir(path)
-            return True, "CBS logs cleaned."
-        except Exception as e:
-            return False, str(e)
+        from src.core.recovery.integration import cleanup_paths
+        return cleanup_paths([os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Logs", "CBS")], "Clean CBS logs")
+
+    def clean_disk_caches(self):
+        """One preview and transaction for the complete supported deep-clean plan."""
+        if not self.is_windows:
+            return False, "Only available on Windows."
+        import tempfile
+        from pathlib import Path
+        from src.core.recovery.integration import removal_operation, run_operations
+        from src.core.recovery.models import Operation
+        windows = Path(os.environ.get("WINDIR", "C:/Windows"))
+        local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+        paths = [windows / "Logs/CBS", windows / "Temp", Path(tempfile.gettempdir()),
+                 *[local / name for name in ("D3DSCache", "NVIDIA/GLCache", "AMD/DxCache")]]
+        # A customised TEMP can coincide with another selected cache.
+        scopes = []
+        for path in sorted(set(paths), key=lambda candidate: len(candidate.parts)):
+            if path.is_dir() and not any(path == root or path.is_relative_to(root) for root in scopes):
+                scopes.append(path)
+        operations = [Operation("cache.service.v1", {"id": "windows_update"}, {"removed": True},
+                      "Clean captured Windows Update downloads and preserve its service state")]
+        operations += [removal_operation(path, cache=True) for path in scopes]
+        return run_operations("Deep cache cleanup", operations)
 
     def clean_shader_cache(self):
         if not self.is_windows: return False, "Only available on Windows."
@@ -44,15 +57,8 @@ class CleanupEngine:
             os.path.expandvars(r"%LOCALAPPDATA%\NVIDIA\GLCache"),
             os.path.expandvars(r"%LOCALAPPDATA%\AMD\DxCache"),
         ]
-        results = []
-        for path in paths:
-            if os.path.exists(path):
-                try:
-                    self._empty_dir(path)
-                    results.append(f"Cleaned {path}")
-                except Exception as e:
-                    results.append(f"Failed to clean {path}: {e}")
-        return True, "\n".join(results)
+        from src.core.recovery.integration import cleanup_paths
+        return cleanup_paths(paths, "Clean shader caches")
 
     def clean_launcher_caches(self):
         paths = {
@@ -63,15 +69,8 @@ class CleanupEngine:
             "EA Desktop":  os.path.expandvars(r"%LOCALAPPDATA%\Electronic Arts\EA Desktop\Cache") if self.is_windows else None,
             "Battle.net":  os.path.expandvars(r"%LOCALAPPDATA%\Battle.net\Cache") if self.is_windows else None,
         }
-        results = []
-        for name, path in paths.items():
-            if path and os.path.exists(path):
-                try:
-                    self._empty_dir(path)
-                    results.append(f"Cleaned {name} cache.")
-                except Exception as e:
-                    results.append(f"Failed to clean {name} cache: {e}")
-        return True, "\n".join(results) if results else "No launcher caches found."
+        from src.core.recovery.integration import cleanup_paths
+        return cleanup_paths([path for path in paths.values() if path], "Clean launcher caches")
 
     def detect_windows_old(self):
         if not self.is_windows: return None
@@ -125,12 +124,5 @@ class CleanupEngine:
         return total
 
     def _empty_dir(self, path):
-        for filename in os.listdir(path):
-            file_path = os.path.join(path, filename)
-            try:
-                if os.path.isfile(file_path) or os.path.islink(file_path):
-                    os.unlink(file_path)
-                elif os.path.isdir(file_path):
-                    shutil.rmtree(file_path)
-            except Exception as e:
-                logger.error(f'Failed to delete {file_path}. Reason: {e}')
+        from src.core.recovery.integration import cleanup_paths, require_success
+        return require_success(cleanup_paths([path]))

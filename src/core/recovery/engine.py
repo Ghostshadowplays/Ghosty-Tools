@@ -169,13 +169,31 @@ class SecurityRecoveryEngine:
             visit(position)
         return result
 
+    def _resource_claims(self, operation):
+        handler = self._handler(operation["handler"])
+        return [(handler.resource_group or operation["handler"], handler.resource_identity(operation["target"]))] + handler.related_resources(operation["target"])
+
+    @staticmethod
+    def _overlapping_resources(left, right):
+        for group, identity in left:
+            for other_group, other_identity in right:
+                if group != other_group:
+                    continue
+                if identity == other_identity:
+                    return True
+                if group == "filesystem.removal":
+                    path, other = Path(identity["path"]), Path(other_identity["path"])
+                    if path.is_relative_to(other) or other.is_relative_to(path):
+                        return True
+        return False
+
     def prepare(self, label: str, operations: list[Operation], *, profile="") -> dict:
         if not operations or len(operations) > 500:
             raise RecoveryError("A transaction must contain between 1 and 500 operations")
         with self.store.locked():
             self._require_healthy()
             plan = []
-            resources = set()
+            resources = []
             for operation in operations:
                 data = operation.data()
                 handler = self._handler(operation.handler)
@@ -185,9 +203,10 @@ class SecurityRecoveryEngine:
                     raise RecoveryError("Administrator access is required. Use Elevate, then retry the operation.")
                 resource = digest({"handler": handler.resource_group or operation.handler,
                                    "target": handler.resource_identity(operation.target)})
-                if resource in resources:
+                claims = self._resource_claims(data)
+                if self._overlapping_resources(resources, claims):
                     raise RecoveryError("Duplicate resource in one transaction; combine its proposed changes")
-                resources.add(resource)
+                resources.extend(claims)
                 original = handler.capture(data["target"])
                 capability = handler.captured_capability(data["target"], data["desired"], original, capability)
                 data.update(id=identifier("OP"), original=original, risk=risk.value,
@@ -199,7 +218,8 @@ class SecurityRecoveryEngine:
             for record in self.store.records().values():
                 if unresolved(record):
                     snapshot = self.store.load_snapshot(record["snapshot"])
-                    if resources.intersection(op["resource"] for op in snapshot["operations"]):
+                    outstanding = [claim for op in snapshot["operations"] for claim in self._resource_claims(op)]
+                    if self._overlapping_resources(resources, outstanding):
                         raise RecoveryError("This resource belongs to an unfinished transaction; review it in Recovery Centre")
             service_indexes = {op["target"]["name"].casefold(): index for index, op in enumerate(plan)
                                if op["handler"] == "service.config.v1"}
@@ -316,7 +336,7 @@ class SecurityRecoveryEngine:
                         handler.apply_prepared(op["target"], op["desired"], op["original"])
                     actual = handler.capture(op["target"])
                     progress["after"] = handler.journal_state(actual)
-                    progress["verification"] = handler.verify(actual, op["desired"])
+                    progress["verification"] = handler.verify_prepared(actual, op["desired"], op["original"])
                     if handler.pending_reboot(actual, op["desired"]) or op["reboot_required"]:
                         progress["state"] = "Pending Reboot"
                         self._save(record, f"Operation {index + 1} requires post-reboot verification")
@@ -352,10 +372,10 @@ class SecurityRecoveryEngine:
             for op, progress in zip(snapshot["operations"], record["operations"]):
                 handler = self._handler(op["handler"])
                 row = {"operation": op["description"] or op["handler"], "target": op["target"],
-                       "original": op["original"], "capability": op["capability"], "error": ""}
+                       "original": handler.preview_state(op["original"]), "capability": op["capability"], "error": ""}
                 try:
                     current = handler.capture(op["target"])
-                    row["current"] = current
+                    row["current"] = handler.preview_state(current)
                     row["configuration_matches_original"] = handler.compare_state(current) == handler.compare_state(op["original"])
                     row["already_restored"] = row["configuration_matches_original"] and (
                         op["capability"] == Capability.FULL.value or progress["state"] == "Prepared")
@@ -480,7 +500,7 @@ class SecurityRecoveryEngine:
                 record["status"] = "Recovered" if any(op["state"] != "Prepared" for op in record["operations"]) else "Cancelled"
                 record.pop("connectivity_confirmed", None)
             elif record["status"] == "Pending Reboot" and snapshot["boot_id"] != self.boot_id() and all(
-                    self._handler(op["handler"]).verify(row.get("current", {}), op["desired"])
+                    self._handler(op["handler"]).verify_prepared(row.get("current", {}), op["desired"], op["original"])
                     for op, row in zip(snapshot["operations"], assessment["operations"])):
                 record["status"] = "Completed"
                 for progress in record["operations"]:
@@ -613,10 +633,11 @@ class SecurityRecoveryEngine:
                     current = handler.capture(op["target"])
                     expected = progress.get("after", op["desired"])
                     if handler.compare_state(current) != handler.compare_state(expected):
-                        report = {"operation_id": op["id"], "original": op["original"],
-                                  "last_ghosty_state": expected, "current": current, "created": timestamp()}
+                        report = {"operation_id": op["id"], "original": handler.preview_state(op["original"]),
+                                  "last_ghosty_state": handler.preview_state(expected),
+                                  "current": handler.preview_state(current), "created": timestamp()}
                         previous = record.get("last_monitor", {}).get(op["id"], {})
-                        if previous.get("current") != current:
+                        if previous.get("current") != report["current"]:
                             record.setdefault("last_monitor", {})[op["id"]] = report
                             self._save(record, "External configuration difference detected; no settings reapplied")
                             reports.append({"transaction_id": record["transaction_id"], **report})
