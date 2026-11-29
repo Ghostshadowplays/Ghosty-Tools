@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import QApplication, QListWidgetItem, QTabWidget
 from src.core.update_manager import UpdateManager
 from src.gui.dashboard import MonitorCard
 from src.gui.main_window import GhostyTool
+from src.gui.authenticator import AuthenticatorPage
 from src.utils.theme_manager import ThemeManager
 
 
@@ -59,7 +60,8 @@ class WorkspaceTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.window._app_settings["minimize_to_tray"] = False
-        cls.window.close()
+        with patch.object(cls.window, "clear_clipboard"):
+            cls.window.close()
         cls.window.deleteLater()
         cls.app.processEvents()
         cls.environment.stop()
@@ -162,7 +164,42 @@ class WorkspaceTests(unittest.TestCase):
     def test_search_finds_tools_by_description(self):
         self.window.tool_search.setText("DNS")
         visible = [i for i, button in enumerate(self.window.nav_buttons) if not button.isHidden()]
-        self.assertEqual(visible, [3])
+        self.assertIn(3, visible)
+        self.assertGreater(self.window.workspace_search.results.count(), 0)
+
+    def test_find_wiztree_selects_the_catalogue_app_without_installing_it(self):
+        with patch.object(self.window, "check_tools_status"), patch.object(self.window, "install_tools") as install:
+            self.window.tool_search.setText("WizTree")
+            self.assertIn("WizTree", self.window.workspace_search.results.item(0).text())
+            self.assertLess(self.window.workspace_search.results.height(), 120)
+            self.window._open_first_search_result()
+            self.assertEqual(self.window.content_stack.currentIndex(), 7)
+            item = self.window.tools_tree.currentItem()
+            self.assertEqual(item.data(0, Qt.ItemDataRole.UserRole), "wiztree")
+            self.assertEqual(item.checkState(0), Qt.CheckState.Unchecked)
+            self.assertTrue(item.parent().isExpanded())
+            install.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows Verify Files control")
+    def test_find_verify_files_navigates_without_running_the_command(self):
+        with patch.object(self.window, "run_win_tool") as run:
+            self.window.tool_search.setText("Verify Files")
+            target = self.window.workspace_search.results.item(0).data(Qt.ItemDataRole.UserRole)
+            self.assertEqual(target.label, "Verify Files")
+            self.window._open_first_search_result()
+            self.app.processEvents()
+            self.assertEqual(self.window.content_stack.currentIndex(), 9)
+            self.assertTrue(target.widget.isVisible())
+            run.assert_not_called()
+
+    def test_nested_search_opens_a_tab_without_unlocking_the_vault(self):
+        self.window.tool_search.setText("Save to Vault")
+        self.window._open_first_search_result()
+        self.app.processEvents()
+        self.assertEqual(self.window.content_stack.currentIndex(), 14)
+        self.assertEqual(self.window.content_stack.widget(14).findChild(QTabWidget).currentIndex(), 1)
+        self.assertEqual(self.window.vault_stack.currentIndex(), 0)
+        self.assertIsNone(self.window.password_manager.cipher)
 
     def test_empty_search_result_is_explained(self):
         self.window.tool_search.setText("there-is-no-such-tool")
@@ -198,6 +235,104 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(self.window.terminal_container.isHidden())
         self.assertTrue(self.window.progress_bar.isVisible())
         self.window.progress_bar.hide()
+
+    def test_recent_events_with_no_description_do_not_crash(self):
+        event = {"TimeCreated": None, "LevelDisplayName": None, "ProviderName": "Fixture Provider", "Message": None}
+        with patch("src.core.event_viewer.EventViewer.get_windows_events", return_value=[event]):
+            self.window.refresh_events()
+        self.assertEqual(self.window.event_list.count(), 1)
+        text = self.window.event_list.item(0).text()
+        self.assertIn("Fixture Provider", text)
+        self.assertIn("No description is available", text)
+        self.assertIn("Unknown time", text)
+
+    def test_authenticator_codes_search_copy_and_shared_lock(self):
+        from src.core.password_manager import PasswordManager
+        from test_authenticator import ENTRY, SECRET
+        with tempfile.TemporaryDirectory() as directory:
+            manager = PasswordManager(str(Path(directory) / "fixture.db"))
+            manager.initialize_vault("fixture-master-password")
+            identity = manager.save_authenticator(ENTRY)
+            page: AuthenticatorPage = self.window.authenticator_page
+            with patch.object(self.window, "password_manager", manager), patch.object(page, "manager", manager), \
+                    patch.object(self.window, "clear_clipboard"), patch.object(self.window, "copy_to_clipboard") as copy:
+                try:
+                    self.window.refresh_vault_list()
+                    with patch("src.gui.authenticator.time.time", return_value=59):
+                        page.refresh()
+                        self.assertEqual(page.entries.topLevelItem(0).text(2), "287082")
+                        self.assertIn("1 seconds", page.countdown.text())
+                        page.copy_code(identity)
+                        copy.assert_called_once_with("287082", timeout=1)
+                    page.search.setText("no such service")
+                    self.assertEqual(page.entries.topLevelItemCount(), 0)
+                    page.search.setText(ENTRY["account"])
+                    self.assertEqual(page.entries.topLevelItemCount(), 1)
+                    self.window.workspace_search.rebuild()
+                    self.window.tool_search.setText(SECRET)
+                    self.assertEqual(self.window.workspace_search.results.count(), 0)
+                    self.window.lock_vault()
+                    self.assertEqual(page.entries.topLevelItemCount(), 0)
+                    self.assertEqual(page.stack.currentIndex(), 0)
+                    self.assertEqual(page.countdown.text(), "")
+                    self.assertEqual(manager.authenticators, {})
+                    self.assertIsNone(manager.cipher)
+                finally:
+                    self.window.lock_vault()
+
+    def test_hiding_the_application_locks_and_clears_the_shared_vault(self):
+        from src.core.password_manager import PasswordManager
+        from test_authenticator import ENTRY
+        with tempfile.TemporaryDirectory() as directory:
+            manager = PasswordManager(str(Path(directory) / "fixture.db"))
+            manager.initialize_vault("fixture-master-password")
+            manager.save_authenticator(ENTRY)
+            page: AuthenticatorPage = self.window.authenticator_page
+            with patch.object(self.window, "password_manager", manager), \
+                    patch.object(page, "manager", manager), patch.object(self.window, "clear_clipboard"):
+                self.window.authenticator_page.refresh()
+                self.window.hide()
+                self.app.processEvents()
+                self.assertIsNone(manager.cipher)
+                self.assertEqual(self.window.authenticator_page.entries.topLevelItemCount(), 0)
+                self.window.show_and_raise()
+                # The offscreen plugin does not reactivate a restored native
+                # window; restore the keyboard-test precondition explicitly.
+                self.app.setActiveWindow(self.window)
+                self.app.processEvents()
+
+    def test_vault_username_field_saves_and_loads_with_the_password(self):
+        from src.core.password_manager import PasswordManager
+        with tempfile.TemporaryDirectory() as directory:
+            manager = PasswordManager(str(Path(directory) / "fixture.db"))
+            manager.initialize_vault("fixture-master-password")
+            page: AuthenticatorPage = self.window.authenticator_page
+            with patch.object(self.window, "password_manager", manager), \
+                    patch.object(page, "manager", manager), \
+                    patch.object(self.window, "clear_clipboard"), patch.object(self.window, "copy_to_clipboard"):
+                try:
+                    self.window.vault_site_entry.setText("fixture-site")
+                    self.window.vault_username_entry.setText("fixture@example.test")
+                    self.window.vault_pass_entry.setText("  exact-password  ")
+                    self.window.save_vault_entry()
+                    self.assertEqual(manager.usernames["fixture-site"], "fixture@example.test")
+                    self.window.on_vault_item_clicked(self.window.vault_list.item(0))
+                    self.assertEqual(self.window.vault_username_entry.text(), "fixture@example.test")
+                    self.assertEqual(self.window.vault_pass_entry.text(), "  exact-password  ")
+                finally:
+                    self.window.lock_vault()
+
+    def test_recent_event_query_failure_and_empty_result_are_explained(self):
+        from src.core.event_viewer import EventLogError
+        with patch("src.core.event_viewer.EventViewer.get_windows_events", side_effect=EventLogError("Access is denied")), \
+                self.assertLogs("src.gui.main_window", level="ERROR"):
+            self.window.refresh_events()
+        self.assertIn("Unable to load recent events", self.window.event_list.item(0).text())
+        self.assertIn("Access is denied", self.window.event_list.item(0).text())
+        with patch("src.core.event_viewer.EventViewer.get_windows_events", return_value=[]):
+            self.window.refresh_events()
+        self.assertEqual(self.window.event_list.count(), 1)
+        self.assertIn("No recent system events", self.window.event_list.item(0).text())
 
     def test_keyboard_shortcut_focuses_tool_search(self):
         self.window.activateWindow()

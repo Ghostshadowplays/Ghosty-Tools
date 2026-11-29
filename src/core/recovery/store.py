@@ -19,6 +19,7 @@ import subprocess
 import threading
 import time
 import uuid
+import base64
 
 from .models import ENGINE_VERSION, IntegrityError, RecoveryError, canonical
 from .powershell import windows_powershell_environment
@@ -102,7 +103,7 @@ def dpapi(data: bytes, decrypt=False) -> bytes:
 
 class RecoveryStore:
     def __init__(self, root: Path, *, key: bytes | None = None, identity: str | None = None,
-                 secure=True, minimum_free_bytes=16 * 1024 * 1024, open_existing=False):
+                 secure=True, minimum_free_bytes=64 * 1024 * 1024, open_existing=False):
         self.root = Path(root)
         self.identity = identity or (windows_identity() if os.name == "nt" else getpass.getuser())
         self.machine = hashlib.sha256(platform.node().casefold().encode()).hexdigest()
@@ -225,6 +226,24 @@ class RecoveryStore:
     def sign(self, value) -> str:
         return hmac.new(self.key, canonical(value), hashlib.sha256).hexdigest()
 
+    def _content_cipher(self):
+        from cryptography.fernet import Fernet
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                   info=b"GhostyTools Recovery File Content v1").derive(self.key)
+        return Fernet(base64.urlsafe_b64encode(key))
+
+    def seal_content(self, value: bytes) -> str:
+        return self._content_cipher().encrypt(value).decode("ascii")
+
+    def open_content(self, value: str) -> bytes:
+        from cryptography.fernet import InvalidToken
+        try:
+            return self._content_cipher().decrypt(value.encode("ascii"))
+        except (InvalidToken, ValueError, UnicodeError) as error:
+            raise IntegrityError("Recovery file content authentication failed") from error
+
     def envelope(self, payload) -> dict:
         return {"payload": payload, "sha256": hashlib.sha256(canonical(payload)).hexdigest(),
                 "hmac_sha256": self.sign(payload)}
@@ -299,8 +318,11 @@ class RecoveryStore:
 
     def snapshot(self, payload: dict) -> str:
         self.check_space()
+        value = canonical(self.envelope(payload))
+        if shutil.disk_usage(self.root).free < self.minimum_free_bytes + 2 * len(value):
+            raise RecoveryError("Insufficient space for this snapshot and its recovery journal; no changes were started")
         name = f"recovery_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}_{uuid.uuid4().hex}.json"
-        self._write(self.snapshots / name, canonical(self.envelope(payload)), exclusive=True)
+        self._write(self.snapshots / name, value, exclusive=True)
         self.load_snapshot(name)
         return name
 

@@ -7,6 +7,9 @@ import secrets
 from contextlib import closing
 from pathlib import Path
 import tempfile
+import threading
+import uuid
+from typing import Any
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
@@ -19,7 +22,11 @@ class PasswordManager:
         self.db_path = db_path
         self.key = None
         self.cipher = None
-        self.passwords = {}
+        self.passwords: dict[str, str] = {}
+        self.usernames: dict[str, str] = {}
+        self.authenticators: dict[str, dict[str, Any]] = {}
+        self._state_lock = threading.RLock()
+        self._lock_epoch = 0
         self._init_db()
 
     def _init_db(self):
@@ -41,9 +48,13 @@ class PasswordManager:
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS passwords (
                     site TEXT PRIMARY KEY,
-                    encrypted_password BLOB
+                    encrypted_password BLOB,
+                    encrypted_username BLOB
                 )
             ''')
+            if "encrypted_username" not in {row[1] for row in cursor.execute("PRAGMA table_info(passwords)")}:
+                cursor.execute("ALTER TABLE passwords ADD COLUMN encrypted_username BLOB")
+            cursor.execute("CREATE TABLE IF NOT EXISTS authenticators (id TEXT PRIMARY KEY, encrypted_entry BLOB NOT NULL)")
             conn.commit()
             conn.close()
         except Exception as e:
@@ -70,7 +81,8 @@ class PasswordManager:
         try:
             with closing(sqlite3.connect(self.db_path)) as current:
                 if (current.execute("SELECT 1 FROM passwords LIMIT 1").fetchone()
-                        or current.execute("SELECT 1 FROM metadata LIMIT 1").fetchone()):
+                        or current.execute("SELECT 1 FROM metadata LIMIT 1").fetchone()
+                        or current.execute("SELECT 1 FROM authenticators LIMIT 1").fetchone()):
                     logger.error("Unrecognised local vault data was preserved; initialization cancelled")
                     return False
         except sqlite3.Error:
@@ -92,10 +104,12 @@ class PasswordManager:
             return True
         except Exception as e:
             logger.error(f"Failed to initialize vault: {e}")
+            self.clear_memory()
             return False
 
     def unlock(self, master_password):
         """Verifies master password and prepares for decryption."""
+        self.clear_memory()
         try:
             if not os.path.exists(self.db_path):
                 return False
@@ -130,43 +144,48 @@ class PasswordManager:
         except (InvalidToken, Exception) as e:
             if not isinstance(e, InvalidToken):
                 logger.error(f"Error unlocking vault: {e}")
-            self.key = None
-            self.cipher = None
-            self.passwords.clear()
+            self.clear_memory()
             return False
 
     def _load_all(self):
         """Loads and decrypts all passwords from the database."""
         try:
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
-            cursor.execute("SELECT site, encrypted_password FROM passwords")
-            rows = cursor.fetchall()
-            conn.close()
-            
-            loaded = {}
-            for site, enc_pw in rows:
-                loaded[site] = self.cipher.decrypt(enc_pw).decode()
-            self.passwords = loaded
+            from src.core.authenticator import validate_entry
+            with self._state_lock:
+                if self.cipher is None:
+                    return False
+                with closing(sqlite3.connect(self.db_path)) as connection:
+                    rows = connection.execute("SELECT site, encrypted_password, encrypted_username FROM passwords").fetchall()
+                    authenticators = connection.execute("SELECT id, encrypted_entry FROM authenticators").fetchall()
+                loaded = {}
+                usernames = {}
+                for site, enc_pw, enc_user in rows:
+                    loaded[site] = self.cipher.decrypt(enc_pw).decode()
+                    usernames[site] = self.cipher.decrypt(enc_user).decode() if enc_user is not None else ""
+                auth = {identity: validate_entry(json.loads(self.cipher.decrypt(encrypted))) for identity, encrypted in authenticators}
+                self.passwords, self.usernames, self.authenticators = loaded, usernames, auth
             return True
-        except Exception as e:
-            logger.error(f"Failed to load passwords: {e}")
+        except Exception:
+            logger.error("Failed to decrypt or validate all vault entries")
             return False
 
-    def save_password(self, site, password):
+    def save_password(self, site, password, username=None):
         """Encrypts and saves a single password entry."""
         if not self.cipher: return False
-        if not self.is_safe_input(site) or not self.is_safe_input(password):
+        username = self.usernames.get(site, "") if username is None else username
+        if not self.is_safe_input(site) or not self.is_safe_input(password) or not self.is_safe_input(username):
             return False
             
         try:
             enc_pw = self.cipher.encrypt(password.encode())
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute("INSERT OR REPLACE INTO passwords (site, encrypted_password) VALUES (?, ?)", (site, enc_pw))
+            enc_user = self.cipher.encrypt(username.encode())
+            cursor.execute("INSERT OR REPLACE INTO passwords (site, encrypted_password, encrypted_username) VALUES (?, ?, ?)", (site, enc_pw, enc_user))
             conn.commit()
             conn.close()
             self.passwords[site] = password
+            self.usernames[site] = username
             return True
         except Exception as e:
             logger.error(f"Failed to save password: {e}")
@@ -174,6 +193,8 @@ class PasswordManager:
 
     def delete_password(self, site):
         """Deletes a password entry."""
+        if self.cipher is None:
+            return False
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
@@ -182,6 +203,7 @@ class PasswordManager:
             conn.close()
             if site in self.passwords:
                 del self.passwords[site]
+            self.usernames.pop(site, None)
             return True
         except Exception as e:
             logger.error(f"Failed to delete password: {e}")
@@ -204,7 +226,42 @@ class PasswordManager:
         return all(ord(c) >= 32 for c in user_input)
 
     def get_all_sites(self):
-        return sorted(list(self.passwords.keys()))
+        return sorted(self.passwords) if self.cipher is not None else []
+
+    def save_authenticator(self, entry, entry_id=None):
+        from src.core.authenticator import AuthenticatorError, validate_entry
+        entry = validate_entry(entry)
+        with self._state_lock:
+            if self.cipher is None:
+                raise AuthenticatorError("Unlock the vault first.")
+            if entry_id is not None and entry_id not in self.authenticators:
+                raise AuthenticatorError("Authenticator entry was not found.")
+            identity = entry_id or uuid.uuid4().hex
+            encrypted = self.cipher.encrypt(json.dumps(entry, ensure_ascii=False).encode("utf-8"))
+            with closing(sqlite3.connect(self.db_path)) as connection, connection:
+                connection.execute("INSERT OR REPLACE INTO authenticators (id, encrypted_entry) VALUES (?, ?)", (identity, encrypted))
+            self.authenticators[identity] = entry
+        logger.info("Encrypted authenticator entry saved")
+        return identity
+
+    def delete_authenticator(self, entry_id):
+        from src.core.authenticator import AuthenticatorError
+        with self._state_lock:
+            if self.cipher is None:
+                raise AuthenticatorError("Unlock the vault first.")
+            with closing(sqlite3.connect(self.db_path)) as connection, connection:
+                connection.execute("DELETE FROM authenticators WHERE id=?", (entry_id,))
+            self.authenticators.pop(entry_id, None)
+        logger.info("Authenticator entry deleted")
+
+    def authenticator_code(self, entry_id, at_time=None):
+        from src.core.authenticator import AuthenticatorError, current_code
+        with self._state_lock:
+            if self.cipher is None:
+                raise AuthenticatorError("Unlock the vault first.")
+            if entry_id not in self.authenticators:
+                raise AuthenticatorError("Authenticator entry was not found.")
+            return current_code(self.authenticators[entry_id], at_time)
 
     @staticmethod
     def generate_recovery_key():
@@ -222,7 +279,7 @@ class PasswordManager:
         path = Path(destination).resolve()
         if path in {Path(str(self.db_path) + suffix).resolve() for suffix in ("", "-wal", "-shm", "-journal")}:
             raise VaultRecoveryError("Choose a backup file separate from the local vault database.")
-        encrypted = encrypt_backup(self.passwords, recovery_key)
+        encrypted = encrypt_backup(self.passwords, recovery_key, usernames=self.usernames, authenticators=self.authenticators)
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".vault-", delete=False) as output:
@@ -240,46 +297,56 @@ class PasswordManager:
         from src.core.portable_vault import decrypt_backup, MAX_BACKUP_BYTES, VaultRecoveryError
         logger.info("Portable vault recovery attempted")
         try:
+            epoch = self._lock_epoch
             with closing(sqlite3.connect(self.db_path)) as current:
-                revision = (current.execute("SELECT key, value FROM metadata ORDER BY key").fetchall(),
-                            current.execute("SELECT site, encrypted_password FROM passwords ORDER BY site").fetchall())
+                revision = self._revision(current)
             if any(revision) and not any(key == "salt" for key, _ in revision[0]):
                 raise VaultRecoveryError("Unrecognised local vault data was preserved. Save a separate copy of the local database before creating a new vault.")
             if not isinstance(new_master_password, str) or len(new_master_password) < 12:
                 raise VaultRecoveryError("Use a new local master password with at least 12 characters.")
             with open(source, "rb") as backup:
-                entries = decrypt_backup(backup.read(MAX_BACKUP_BYTES + 1), recovery_key)
+                contents = decrypt_backup(backup.read(MAX_BACKUP_BYTES + 1), recovery_key, include_contents=True)
+                entries, usernames, authenticators = contents["passwords"], contents["usernames"], contents["authenticators"]
             # Authenticate and validate every entry before opening a write transaction.
             if self.exists() and (not replace or self.cipher is None):
                 raise VaultRecoveryError("Unlock your existing vault and explicitly approve replacement first.")
             salt = secrets.token_bytes(16)
             new_key = self._derive_key(new_master_password, salt)
             cipher = Fernet(new_key)
-            encrypted = [(site, cipher.encrypt(password.encode("utf-8"))) for site, password in entries.items()]
-            with closing(sqlite3.connect(self.db_path)) as connection, connection:
-                connection.execute("BEGIN IMMEDIATE")
-                actual_revision = (connection.execute("SELECT key, value FROM metadata ORDER BY key").fetchall(),
-                                   connection.execute("SELECT site, encrypted_password FROM passwords ORDER BY site").fetchall())
-                if actual_revision != revision:
-                    raise VaultRecoveryError("The local vault changed during recovery. Review it and try again.")
-                # Recheck inside the lock in case another instance created a vault.
-                exists = connection.execute("SELECT 1 FROM metadata WHERE key='salt'").fetchone()
-                if exists and (not replace or self.cipher is None):
-                    raise VaultRecoveryError("An existing vault requires explicit replacement approval.")
-                if exists:
-                    verify = connection.execute("SELECT value FROM metadata WHERE key='verify'").fetchone()
-                    if verify is None or self.cipher.decrypt(verify[0]) != b"VERIFY_KEY_OK":
-                        raise VaultRecoveryError("The local vault no longer matches the unlocked vault. Unlock it again.")
-                connection.execute("DELETE FROM passwords")
-                connection.execute("DELETE FROM metadata")
-                connection.executemany("INSERT INTO passwords VALUES (?, ?)", encrypted)
-                connection.executemany("INSERT INTO metadata VALUES (?, ?)",
-                                       [("salt", salt), ("verify", cipher.encrypt(b"VERIFY_KEY_OK"))])
-                rows = connection.execute("SELECT site, encrypted_password FROM passwords").fetchall()
-                if {site: cipher.decrypt(value).decode("utf-8") for site, value in rows} != entries:
-                    raise VaultRecoveryError("Imported entry verification failed; original vault retained.")
-            self.clear_memory()
-            self.key, self.cipher, self.passwords = new_key, cipher, entries
+            encrypted = [(site, cipher.encrypt(password.encode("utf-8")), cipher.encrypt(usernames[site].encode("utf-8")))
+                         for site, password in entries.items()]
+            encrypted_auth = [(identity, cipher.encrypt(json.dumps(entry, ensure_ascii=False).encode("utf-8")))
+                              for identity, entry in authenticators.items()]
+            with self._state_lock:
+                if epoch != self._lock_epoch:
+                    raise VaultRecoveryError("The vault was locked during recovery. Import cancelled; original data retained.")
+                with closing(sqlite3.connect(self.db_path)) as connection, connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    if self._revision(connection) != revision:
+                        raise VaultRecoveryError("The local vault changed during recovery. Review it and try again.")
+                    exists = connection.execute("SELECT 1 FROM metadata WHERE key='salt'").fetchone()
+                    if exists and (not replace or self.cipher is None):
+                        raise VaultRecoveryError("An existing vault requires explicit replacement approval.")
+                    if exists:
+                        verify = connection.execute("SELECT value FROM metadata WHERE key='verify'").fetchone()
+                        if verify is None or self.cipher.decrypt(verify[0]) != b"VERIFY_KEY_OK":
+                            raise VaultRecoveryError("The local vault no longer matches the unlocked vault. Unlock it again.")
+                    connection.execute("DELETE FROM passwords")
+                    connection.execute("DELETE FROM authenticators")
+                    connection.execute("DELETE FROM metadata")
+                    connection.executemany("INSERT INTO passwords (site, encrypted_password, encrypted_username) VALUES (?, ?, ?)", encrypted)
+                    connection.executemany("INSERT INTO authenticators (id, encrypted_entry) VALUES (?, ?)", encrypted_auth)
+                    connection.executemany("INSERT INTO metadata VALUES (?, ?)",
+                                           [("salt", salt), ("verify", cipher.encrypt(b"VERIFY_KEY_OK"))])
+                    rows = connection.execute("SELECT site, encrypted_password, encrypted_username FROM passwords").fetchall()
+                    auth_rows = connection.execute("SELECT id, encrypted_entry FROM authenticators").fetchall()
+                    if ({site: cipher.decrypt(value).decode("utf-8") for site, value, _ in rows} != entries or
+                            {site: cipher.decrypt(value).decode("utf-8") for site, _, value in rows} != usernames or
+                            {identity: json.loads(cipher.decrypt(value)) for identity, value in auth_rows} != authenticators):
+                        raise VaultRecoveryError("Imported entry verification failed; original vault retained.")
+                self.clear_memory()
+                self.key, self.cipher, self.passwords = new_key, cipher, entries
+                self.usernames, self.authenticators = usernames, authenticators
             logger.info("Portable vault recovery completed and entries verified")
             return len(entries)
         except Exception:
@@ -289,11 +356,23 @@ class PasswordManager:
 
     def clear_memory(self):
         """Best effort to clear sensitive data from memory."""
-        for site in list(self.passwords.keys()):
-            self.passwords[site] = ""
-        self.passwords.clear()
-        self.key = None
-        self.cipher = None
+        with self._state_lock:
+            self._lock_epoch += 1
+            for values in (self.passwords, self.usernames):
+                for identity in list(values):
+                    values[identity] = ""
+                values.clear()
+            for entry in self.authenticators.values():
+                entry.clear()
+            self.authenticators.clear()
+            self.key = None
+            self.cipher = None
+
+    @staticmethod
+    def _revision(connection):
+        return (connection.execute("SELECT key, value FROM metadata ORDER BY key").fetchall(),
+                connection.execute("SELECT site, encrypted_password, encrypted_username FROM passwords ORDER BY site").fetchall(),
+                connection.execute("SELECT id, encrypted_entry FROM authenticators ORDER BY id").fetchall())
 
     def migrate_from_json(self, json_path, salt_path, master_password):
         """Attempts to migrate data from old JSON/salt files."""

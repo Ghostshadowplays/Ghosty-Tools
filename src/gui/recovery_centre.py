@@ -6,6 +6,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 import threading
+import logging
 
 from PyQt6.QtCore import QObject, QThread, QTimer, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
@@ -14,6 +15,8 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLa
                             QVBoxLayout, QWidget, QGridLayout)
 
 from src.core.recovery.integration import get_engine, hardening_profiles, set_approval_handler
+
+logger = logging.getLogger(__name__)
 
 
 def formatted(value):
@@ -54,10 +57,19 @@ class RecoveryController(QObject):
     def submit(self, function, callback=None):
         task = RecoveryTask(function, self)
         self.tasks.append(task)
-        task.outcome.connect(callback or self._report)
+        task.outcome.connect(lambda result: self._deliver(callback or self._report, result))
         task.finished.connect(lambda: self._finished(task))
         task.start()
         return task
+
+    def _deliver(self, callback, outcome):
+        try:
+            callback(outcome)
+        except Exception:
+            logger.exception("A background result could not be displayed")
+            self.window.log_signal.emit("A background result could not be displayed. Review the application log and recovery history.", "error")
+            QMessageBox.warning(self.window, "Operation result", "The operation result could not be displayed. "
+                "Review the application log and Recovery Centre before retrying a system change.")
 
     def _finished(self, task):
         if task in self.tasks:
@@ -78,7 +90,7 @@ class RecoveryController(QObject):
             self.window.log_signal.emit(message, "info" if success else "warning")
             if not success:
                 QMessageBox.warning(self.window, "Recovery Centre", message)
-            if self.dialog is not None:
+            if self.dialog is not None and self.dialog.isVisible():
                 self.dialog.refresh()
 
     def approve(self, payload):

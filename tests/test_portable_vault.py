@@ -124,8 +124,8 @@ class PortableVaultTests(unittest.TestCase):
 
     def test_external_change_during_import_is_preserved(self):
         from src.core.portable_vault import decrypt_backup as real_decrypt
-        def change_local(raw, key):
-            entries = real_decrypt(raw, key)
+        def change_local(raw, key, **kwargs):
+            entries = real_decrypt(raw, key, **kwargs)
             self.source.save_password("new-external-entry", "preserve-me")
             return entries
         with patch("src.core.portable_vault.decrypt_backup", side_effect=change_local):

@@ -218,6 +218,7 @@ class GhostyTool(QMainWindow):
         self.recovery_controller = RecoveryController(self)
         self.init_ui()
         self.apply_current_theme()
+        QApplication.instance().aboutToQuit.connect(self.lock_vault)
         self.init_tray()
 
         QTimer.singleShot(1000, self.check_for_updates)
@@ -557,16 +558,22 @@ class GhostyTool(QMainWindow):
         self.setup_gaming_page()
         self.recovery_controller.dialog = RecoveryCentre(self.recovery_controller)
         self.content_stack.addWidget(self.recovery_controller.dialog)
+        from src.gui.tool_search import WorkspaceSearch
+        self.workspace_search = WorkspaceSearch(self)
+        self._filter_navigation(self.tool_search.text())
 
     def _filter_navigation(self, text):
         query = text.strip().casefold()
+        matching_pages = self.workspace_search.update(text) if hasattr(self, "workspace_search") else set()
         for index, button in enumerate(self.nav_buttons):
-            button.setVisible(index not in self._unavailable_nav and query in button.search_text)
+            button.setVisible(index not in self._unavailable_nav and (query in button.search_text or index in matching_pages))
         for label, indices in self.nav_sections:
             label.setVisible(any(not self.nav_buttons[index].isHidden() for index in indices))
         self.no_tools_label.setVisible(all(button.isHidden() for button in self.nav_buttons))
 
     def _open_first_search_result(self):
+        if hasattr(self, "workspace_search") and self.workspace_search.open_first():
+            return
         for button in self.nav_buttons:
             if not button.isHidden():
                 button.click()
@@ -1505,6 +1512,10 @@ class GhostyTool(QMainWindow):
         run_port_btn.setStyleSheet("background-color: #1e1e1e; border: 1px solid #333; border-radius: 5px;")
         run_port_btn.clicked.connect(self.run_port_scan)
         port_card.layout.addWidget(run_port_btn)
+        manage_ports_btn = QPushButton("Port Management")
+        manage_ports_btn.setVisible(sys.platform == "win32")
+        manage_ports_btn.clicked.connect(self.show_port_management)
+        port_card.layout.addWidget(manage_ports_btn)
         layout.addWidget(port_card)
         
         layout.addStretch()
@@ -1531,20 +1542,46 @@ class GhostyTool(QMainWindow):
         self.port_worker.finished.connect(self._on_network_task_finished)
         self.port_worker.start()
 
+    def show_port_management(self):
+        from src.gui.system_management import PortManagement
+        if not hasattr(self, "port_management"):
+            self.port_management = PortManagement(self)
+        self.port_management.show()
+        self.port_management.raise_()
+        self.port_management.refresh()
+
     def _on_network_task_finished(self, result):
+        if not isinstance(result, dict):
+            self.log_signal.emit("The network diagnostic returned an invalid response.", "error")
+            return
         task = result.get("task")
         data = result.get("data")
-        
+        if result.get("error"):
+            message = "Network diagnostic failed: " + str(result["error"])
+            self.log_signal.emit(message, "error")
+            if task == "ip":
+                for label in (self.local_ip_label, self.public_ip_label, self.isp_label, self.location_label):
+                    label.setText("Unavailable")
+            elif task == "dns":
+                self.dns_results_list.clear()
+                self.dns_results_list.addItem(message)
+            elif task == "port":
+                self.port_results_text.setPlainText(message)
+            return
         if task == "ip":
-            self.local_ip_label.setText(data["local_ip"])
-            self.public_ip_label.setText(data["public_ip"])
-            self.isp_label.setText(data["isp"])
-            self.location_label.setText(data["location"])
+            data = data if isinstance(data, dict) else {}
+            self.local_ip_label.setText(str(data.get("local_ip") or "Unavailable"))
+            self.public_ip_label.setText(str(data.get("public_ip") or "Unavailable"))
+            self.isp_label.setText(str(data.get("isp") or "Unavailable"))
+            self.location_label.setText(str(data.get("location") or "Unavailable"))
         elif task == "dns":
             self.dns_results_list.clear()
-            for res in data:
-                latency = f"{res['latency']:.2f} ms" if res['latency'] > 0 else "Failed"
-                self.dns_results_list.addItem(f"{res['name']}: {latency}")
+            for res in data if isinstance(data, list) else []:
+                if not isinstance(res, dict):
+                    continue
+                value = res.get("latency")
+                latency = f"{value:.2f} ms" if isinstance(value, (int, float)) and value > 0 else "Failed"
+                self.dns_results_list.addItem(f"{res.get('name') or 'Unknown resolver'}: {latency}")
         elif task == "port":
             if data:
                 self.port_results_text.setText(f"Open Ports: {', '.join(map(str, data))}")
@@ -2829,6 +2866,7 @@ class GhostyTool(QMainWindow):
             ]
             for i, (name, cmd) in enumerate(win_tools):
                 btn = QPushButton(name)
+                btn.setProperty("searchAliases", "SFC System File Checker Windows integrity" if cmd == "sfc" else cmd)
                 btn.setFixedHeight(35)
                 btn.setStyleSheet("background-color: #1e1e1e; border: 1px solid #333; border-radius: 5px;")
                 btn.clicked.connect(lambda _, c=cmd: self.run_win_tool(c))
@@ -3096,13 +3134,17 @@ class GhostyTool(QMainWindow):
         form_card = DashboardCard("VAULT ENTRIES")
         v_form_layout = QFormLayout()
         self.vault_site_entry = QLineEdit()
+        self.vault_username_entry = QLineEdit()
+        self.vault_username_entry.setPlaceholderText("Username or email address")
         self.vault_pass_entry = QLineEdit()
         self.vault_pass_entry.setEchoMode(QLineEdit.EchoMode.Password)
         entry_style = "background-color: #1e1e1e; color: white; border: 1px solid #333; padding: 5px; border-radius: 4px;"
         self.vault_site_entry.setStyleSheet(entry_style)
+        self.vault_username_entry.setStyleSheet(entry_style)
         self.vault_pass_entry.setStyleSheet(entry_style)
         
         v_form_layout.addRow(QLabel("Site:"), self.vault_site_entry)
+        v_form_layout.addRow(QLabel("Username / Email:"), self.vault_username_entry)
         v_form_layout.addRow(QLabel("Password:"), self.vault_pass_entry)
         
         save_btn = QPushButton("Save to Vault")
@@ -3124,6 +3166,9 @@ class GhostyTool(QMainWindow):
         del_v_btn.setStyleSheet("QPushButton { background-color: #f44747; color: white; font-weight: bold; border-radius: 5px; } QPushButton:hover { background-color: #f65d5d; }")
         del_v_btn.clicked.connect(self.delete_vault_entry)
         v_actions.addWidget(del_v_btn)
+        lock_vault_btn = QPushButton("Lock Vault")
+        lock_vault_btn.clicked.connect(self.lock_vault)
+        v_form_layout.addRow(lock_vault_btn)
         v_main_layout.addLayout(v_actions)
         
         self.vault_stack.addWidget(self.vault_main_widget)
@@ -3134,6 +3179,13 @@ class GhostyTool(QMainWindow):
         
         tabs.addTab(gen_tab, "Password Generator")
         tabs.addTab(vault_tab, "Password Vault")
+        from src.gui.authenticator import AuthenticatorPage
+        self.authenticator_page = AuthenticatorPage(self)
+        tabs.addTab(self.authenticator_page, "Authenticator")
+        lock_action = QAction("Lock Vault", self)
+        lock_action.setShortcut(QKeySequence("Ctrl+Shift+L"))
+        lock_action.triggered.connect(self.lock_vault)
+        self.addAction(lock_action)
         layout.addWidget(tabs)
         self.content_stack.addWidget(page)
 
@@ -3211,18 +3263,41 @@ class GhostyTool(QMainWindow):
             else:
                 self.log_signal.emit("Failed to unlock vault.", "error")
                 QMessageBox.critical(self, "Unlock Failed", "Invalid password.")
+        dlg.password = None
+        dlg.password_entry.clear()
+        if hasattr(dlg, "confirm_entry"):
+            dlg.confirm_entry.clear()
+        dlg.deleteLater()
 
     def refresh_vault_list(self):
         self.vault_list.clear()
         if self.password_manager:
             self.vault_list.addItems(self.password_manager.get_all_sites())
+        if hasattr(self, "authenticator_page"):
+            self.authenticator_page.refresh()
+
+    def lock_vault(self, *_):
+        sensitive = self.password_manager.cipher is not None or bool(self.generated_pass_entry.text() or self.vault_pass_entry.text())
+        self.password_manager.clear_memory()
+        self.vault_stack.setCurrentIndex(0)
+        self.vault_list.clear()
+        self.vault_site_entry.clear()
+        self.vault_username_entry.clear()
+        self.vault_pass_entry.clear()
+        self.generated_pass_entry.clear()
+        if hasattr(self, "authenticator_page"):
+            self.authenticator_page.clear_sensitive()
+        self.clipboard_timer.stop()
+        if sensitive:
+            self.clear_clipboard()
 
     def save_vault_entry(self):
         site = self.vault_site_entry.text().strip()
         pw = self.vault_pass_entry.text()
         if site and pw and self.password_manager:
-            if self.password_manager.save_password(site, pw):
+            if self.password_manager.save_password(site, pw, self.vault_username_entry.text()):
                 self.vault_site_entry.clear()
+                self.vault_username_entry.clear()
                 self.vault_pass_entry.clear()
                 self.refresh_vault_list()
                 self.log_signal.emit(f"Saved password for {site}.", "success")
@@ -3242,6 +3317,7 @@ class GhostyTool(QMainWindow):
         if self.password_manager and hasattr(self.password_manager, "passwords"):
             pw = self.password_manager.passwords.get(site, "")
             self.vault_site_entry.setText(site)
+            self.vault_username_entry.setText(self.password_manager.usernames.get(site, ""))
             self.vault_pass_entry.setText(pw)
             self.copy_to_clipboard(pw)
             self.log_signal.emit(f"Password for {site} copied to clipboard.", "info")
@@ -5701,78 +5777,40 @@ rm -- "$0"
         self.content_stack.addWidget(page)
 
     def refresh_events(self):
-        from src.core.event_viewer import EventViewer
+        from src.core.event_viewer import EVENT_DEFAULTS, EventViewer
         self.event_list.clear()
-        events = EventViewer.get_windows_events(count=20)
-        for e in events:
-            item = QListWidgetItem(f"[{e.get('TimeCreated', 'N/A')}] {e.get('LevelDisplayName', 'N/A')} - {e.get('ProviderName', 'N/A')}\n{e.get('Message', '')[:100]}...")
-            self.event_list.addItem(item)
+        try:
+            events = EventViewer.get_windows_events(count=20)
+            if not events:
+                self.event_list.addItem("No recent system events were found.")
+                return
+            for event in events:
+                message = event.get("Message") or EVENT_DEFAULTS["Message"]
+                summary = message[:100] + ("..." if len(message) > 100 else "")
+                when = event.get("TimeCreated") or EVENT_DEFAULTS["TimeCreated"]
+                level = event.get("LevelDisplayName") or EVENT_DEFAULTS["LevelDisplayName"]
+                provider = event.get("ProviderName") or EVENT_DEFAULTS["ProviderName"]
+                self.event_list.addItem(QListWidgetItem(f"[{when}] {level} - {provider}\n{summary}"))
+        except Exception as error:
+            logger.exception("Could not load recent Windows events")
+            self.event_list.clear()
+            self.event_list.addItem("Unable to load recent events. " + str(error))
+            self.log_signal.emit("Unable to load recent events. " + str(error), "error")
 
     def setup_services_page(self):
+        from src.gui.system_management import ServicesPanel
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(30, 20, 30, 20)
-        layout.setSpacing(15)
-        
-        from src.gui.dashboard import PageHeader, DashboardCard
-        header = PageHeader("Advanced Services Manager", "Monitor and manage system services.")
-        layout.addWidget(header)
+        layout.addWidget(PageHeader("Advanced Services Manager", "Inspect services and safely manage their state and startup configuration."))
         layout.addWidget(self._make_admin_notice())
-
-        svc_card = DashboardCard("SYSTEM SERVICES")
-        self.services_list = QListWidget()
-        self.services_list.setStyleSheet("""
-            QListWidget {
-                background-color: #111;
-                color: #d4d4d4;
-                border: 1px solid #333;
-                border-radius: 8px;
-                font-family: 'Segoe UI';
-                font-size: 11px;
-                padding: 5px;
-            }
-            QListWidget::item {
-                padding: 10px;
-                border-bottom: 1px solid #222;
-            }
-            QListWidget::item:selected {
-                background-color: #4158D0;
-                color: white;
-            }
-        """)
-        self.services_list.hide()
-        svc_card.layout.addWidget(self.services_list)
-        layout.addWidget(svc_card)
-        
-        refresh_btn = QPushButton("Refresh Services")
-        refresh_btn.setFixedHeight(45)
-        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #4158D0;
-                color: white;
-                font-weight: bold;
-                border-radius: 8px;
-            }
-            QPushButton:hover {
-                background-color: #4b6de3;
-            }
-        """)
-        refresh_btn.clicked.connect(self.refresh_services)
-        layout.addWidget(refresh_btn)
-        
+        self.service_management = ServicesPanel(self)
+        self.services_list = self.service_management.services
+        layout.addWidget(self.service_management)
         self.content_stack.addWidget(page)
 
     def refresh_services(self):
-        from src.core.services_manager import ServicesManager
-        self.services_list.show()
-        self.services_list.clear()
-        services = ServicesManager.get_services()
-        if isinstance(services, list):
-            for s in services[:50]:
-                status = s.get('Status', 'Unknown')
-                name = s.get('Name', 'Unknown')
-                self.services_list.addItem(f"{name} ({status})")
+        self.service_management.refresh()
 
     def setup_automation_page(self):
         page = QWidget()
@@ -5867,6 +5905,11 @@ rm -- "$0"
                 QMessageBox.information(self, "Recovery task running", "Wait for the active recovery task to finish before closing Ghosty Tools.")
                 return
             event.accept()
+
+    def hideEvent(self, a0):
+        if hasattr(self, "authenticator_page"):
+            self.lock_vault()
+        super().hideEvent(a0)
 
     def changeEvent(self, event):
         super().changeEvent(event)

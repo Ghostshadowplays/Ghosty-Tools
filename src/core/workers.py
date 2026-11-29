@@ -982,15 +982,20 @@ class NetworkWorker(QThread):
         
     def run(self):
         from src.core.network_tools import NetworkTools
-        if self.task == "ip":
-            res = NetworkTools.get_ip_intelligence()
-            self.finished.emit({"task": "ip", "data": res})
-        elif self.task == "dns":
-            res = NetworkTools.benchmark_dns()
-            self.finished.emit({"task": "dns", "data": res})
-        elif self.task == "port":
-            res = NetworkTools.port_scan(self.target)
-            self.finished.emit({"task": "port", "data": res})
+        result = {"task": self.task, "data": None}
+        try:
+            if self.task == "ip":
+                result["data"] = NetworkTools.get_ip_intelligence()
+            elif self.task == "dns":
+                result["data"] = NetworkTools.benchmark_dns()
+            elif self.task == "port":
+                result["data"] = NetworkTools.port_scan(self.target)
+            else:
+                result["error"] = "Unsupported network diagnostic"
+        except Exception as error:
+            logger.exception("Network diagnostic failed")
+            result["error"] = str(error)
+        self.finished.emit(result)
 
 class TaskManagerWorker(QThread):
     finished = pyqtSignal(dict)

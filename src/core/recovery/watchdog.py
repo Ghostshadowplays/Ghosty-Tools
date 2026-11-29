@@ -97,7 +97,7 @@ def main(transaction_id: str) -> int:
             if datetime.now(timezone.utc) >= datetime.fromisoformat(ticket["deadline"]):
                 break
             time.sleep(0.25)
-        engine = SecurityRecoveryEngine(store, handlers(), is_admin=is_admin)
+        engine = SecurityRecoveryEngine(store, handlers(store=store), is_admin=is_admin)
         with engine.store.locked():
             engine.store.verify_security()
             record, snapshot = engine._record(transaction_id)

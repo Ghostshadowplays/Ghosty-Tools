@@ -73,9 +73,12 @@ Ghosty Tools is a high-performance, modular utility designed to secure and optim
 
 ### 🔐 Password Management
 - **Password Generator:** Generate cryptographically secure passwords.
-- **ShadowKeys Vault:** Encrypted local password storage, with compatibility for existing Fernet/PBKDF2 vaults.
+- **ShadowKeys Vault:** Store a site, encrypted username/email and password, with compatibility for existing Fernet/PBKDF2 vaults.
+- **Authenticator:** Offline 6-digit TOTP codes, a 30-second countdown, QR image/manual import, search and encrypted entries protected by the same vault master password. See the [authenticator guide](docs/AUTHENTICATOR.md).
 - **Portable Vault Recovery:** Export authenticated AES-256-GCM backups protected by an Argon2id-derived recovery key. Recover on another PC using both the backup and its key. See the [recovery guide](docs/VAULT_RECOVERY.md).
 - **Clipboard Security:** Copied passwords are automatically cleared after 30 seconds.
+
+**Find a tool (Ctrl+K)** also searches apps and actions inside pages. Search for **WizTree** to select its Apps catalogue row, or **Verify Files** to reach that Windows utility. Choosing a search result navigates to the control without running its action.
 
 ### ⚙️ Settings & Startup
 - **Settings Page:** Control minimize-to-tray, alert refresh interval, and startup page from within the app.

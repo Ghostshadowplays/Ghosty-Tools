@@ -25,7 +25,7 @@ class TaskManager:
             info = proc.as_dict(attrs=['pid', 'name', 'username', 'exe', 'cpu_percent', 'memory_percent', 'status'])
             
             # Safety Indicator
-            name = info['name'].lower()
+            name = (info.get('name') or "").lower()
             if name in ["svchost.exe", "lsass.exe", "wininit.exe", "csrss.exe", "services.exe"]:
                 info['safety'] = "System (Trusted)"
             elif name in TaskManager.PROCESS_DB:
@@ -61,8 +61,8 @@ class TaskManager:
                 pass
         
         # Sort by CPU and then Memory
-        cpu_hogs = sorted(processes, key=lambda x: x['cpu_percent'], reverse=True)[:count]
-        mem_hogs = sorted(processes, key=lambda x: x['memory_percent'], reverse=True)[:count]
+        cpu_hogs = sorted(processes, key=lambda x: x.get('cpu_percent') or 0, reverse=True)[:count]
+        mem_hogs = sorted(processes, key=lambda x: x.get('memory_percent') or 0, reverse=True)[:count]
         
         return {
             "cpu": cpu_hogs,

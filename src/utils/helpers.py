@@ -169,6 +169,7 @@ def run_command(cmd, **kwargs):
     params = {
         'capture_output': True,
         'text': False,  # Capture as bytes to handle encoding manually
+        'timeout': 30,
     }
     
     # Handle creationflags for Windows to hide console window
@@ -186,6 +187,8 @@ def run_command(cmd, **kwargs):
         def safe_decode(data):
             if not data:
                 return ""
+            if isinstance(data, str):
+                return data
             # Try UTF-8 first
             try:
                 decoded = data.decode('utf-8')
@@ -213,10 +216,20 @@ def run_command(cmd, **kwargs):
         return DecodedProcess(result.returncode, stdout_str, stderr_str)
 
     except Exception as e:
-        logger.error(f"Error running command {cmd}: {e}")
+        if isinstance(e, subprocess.TimeoutExpired):
+            message = "The command timed out before completion. Its effects may require inspection."
+        elif isinstance(e, subprocess.CalledProcessError):
+            message = f"The command failed with exit status {e.returncode}."
+        elif isinstance(e, FileNotFoundError):
+            message = "The required executable was not found."
+        elif isinstance(e, PermissionError):
+            message = "Permission to run the command was denied."
+        else:
+            message = "The external command could not be completed."
+        logger.error(message)
         class FailedProcess:
             def __init__(self, error):
                 self.returncode = -1
                 self.stdout = ""
                 self.stderr = str(error)
-        return FailedProcess(e)
+        return FailedProcess(message)

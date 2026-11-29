@@ -189,9 +189,11 @@ class SecurityRecoveryEngine:
                     raise RecoveryError("Duplicate resource in one transaction; combine its proposed changes")
                 resources.add(resource)
                 original = handler.capture(data["target"])
+                capability = handler.captured_capability(data["target"], data["desired"], original, capability)
                 data.update(id=identifier("OP"), original=original, risk=risk.value,
                             capability=capability.value, admin=admin, resource=resource,
-                            connectivity=handler.connectivity, reboot_required=handler.requires_reboot(data["target"]))
+                            connectivity=handler.protects_connectivity(data["target"], data["desired"]),
+                            reboot_required=handler.requires_reboot(data["target"]))
                 plan.append(data)
             # Do not let later operations silently overlap unresolved transactions.
             for record in self.store.records().values():
@@ -226,8 +228,11 @@ class SecurityRecoveryEngine:
                       "operations": [{"id": op["id"], "state": "Prepared", "verification": None, "error": ""}
                                      for op in plan], "attempts": [], "error": "", "deleted": False}
             self._save(record, "Snapshot validated; transaction prepared")
+            preview_plan = deepcopy(plan)
+            for operation in preview_plan:
+                operation["original"] = self._handler(operation["handler"]).preview_state(operation["original"])
             return {"transaction_id": transaction_id, "plan_digest": record["plan_digest"], "label": label,
-                    "risk": record["risk"], "operations": plan, "snapshot": "Ready"}
+                    "risk": record["risk"], "operations": preview_plan, "snapshot": "Ready"}
 
     def run(self, label: str, operations: list[Operation], *, profile="") -> Result:
         preview = self.prepare(label, operations, profile=profile)
@@ -308,9 +313,9 @@ class SecurityRecoveryEngine:
                     progress["state"] = "Applying"
                     self._save(record, f"Intent persisted before applying operation {index + 1}")
                     with _mutation_scope():
-                        handler.apply(op["target"], op["desired"])
+                        handler.apply_prepared(op["target"], op["desired"], op["original"])
                     actual = handler.capture(op["target"])
-                    progress["after"] = actual
+                    progress["after"] = handler.journal_state(actual)
                     progress["verification"] = handler.verify(actual, op["desired"])
                     if handler.pending_reboot(actual, op["desired"]) or op["reboot_required"]:
                         progress["state"] = "Pending Reboot"
@@ -421,7 +426,7 @@ class SecurityRecoveryEngine:
                     with _mutation_scope():
                         handler.restore(op["target"], op["original"])
                     restored = handler.capture(op["target"])
-                    outcome["actual"] = restored
+                    outcome["actual"] = handler.journal_state(restored)
                     outcome["verified"] = handler.compare_state(restored) == handler.compare_state(op["original"])
                     if not outcome["verified"] or op["capability"] == Capability.PARTIAL.value:
                         raise RecoveryError("Only partial recovery could be verified; manual recovery may still be required")

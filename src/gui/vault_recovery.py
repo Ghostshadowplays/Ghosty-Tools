@@ -10,7 +10,7 @@ class VaultRecoveryControls(QWidget):
         self.window = window
         layout = QVBoxLayout(self)
         notice = QLabel("Portable recovery needs BOTH an encrypted vault backup and its recovery key. "
-                        "Keep them separately, preferably offline. Create a fresh backup after changing passwords.")
+                        "Keep them separately, preferably offline. Create a fresh backup after changing passwords or authenticators.")
         notice.setWordWrap(True)
         layout.addWidget(notice)
         row = QHBoxLayout()
@@ -114,10 +114,12 @@ class VaultRecoveryControls(QWidget):
         for button in self.buttons:
             button.setEnabled(False)
         self.window.vault_stack.setEnabled(False)
+        self.window.authenticator_page.setEnabled(False)
         def finished(outcome):
             for button in self.buttons:
                 button.setEnabled(True)
             self.window.vault_stack.setEnabled(True)
+            self.window.authenticator_page.setEnabled(True)
             value = outcome.get("value")
             if isinstance(value, dict) and "vault_error" in value:
                 QMessageBox.warning(self, "Password Vault", value["vault_error"])
@@ -128,7 +130,7 @@ class VaultRecoveryControls(QWidget):
                                     "The existing vault was retained.")
                 return
             self.window.refresh_vault_list()
-            self.window.vault_stack.setCurrentIndex(1)
+            self.window.vault_stack.setCurrentIndex(1 if self.window.password_manager.cipher is not None else 0)
             QMessageBox.information(self, "Password Vault", message)
         def execute():
             try:
@@ -158,7 +160,7 @@ class VaultRecoveryControls(QWidget):
         if not path:
             return
         if replacing and QMessageBox.warning(self, "Replace local vault?",
-                "Recovery replaces all entries in this local vault after the backup is fully authenticated. "
+                "Recovery replaces all passwords, usernames and authenticators in this local vault after the backup is fully authenticated. "
                 "Export a current backup first if you need to keep them. The selected backup and original PC are unchanged.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:

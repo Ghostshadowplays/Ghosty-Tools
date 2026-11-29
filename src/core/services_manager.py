@@ -1,5 +1,6 @@
 import sys
 import logging
+from src.core.recovery.models import RecoveryError
 from src.utils.helpers import run_command
 
 logger = logging.getLogger(__name__)
@@ -17,16 +18,11 @@ class ServicesManager:
     def get_services():
         """List all services and their status."""
         if sys.platform == "win32":
-            cmd = ["powershell", "-Command", "Get-Service | Select-Object Name, DisplayName, Status, StartType | ConvertTo-Json"]
-            proc = run_command(cmd)
-            import json
-            try:
-                services = json.loads(proc.stdout)
-                for s in services:
-                    s['info'] = ServicesManager.SERVICE_INFO.get(s['Name'], {"desc": "No info available.", "safe": False})
-                return services
-            except:
-                return []
+            from src.core.recovery.windows import WindowsBackend
+            services = WindowsBackend().services()
+            for service in services:
+                service['info'] = ServicesManager.SERVICE_INFO.get(service['Name'], {"desc": "Review the service's dependencies before making changes.", "safe": False})
+            return services
         elif sys.platform == "linux":
             # systemctl
             proc = run_command(["systemctl", "list-units", "--type=service", "--all"])
@@ -38,6 +34,7 @@ class ServicesManager:
         if sys.platform == "win32":
             from src.core.recovery.integration import run_operations, service_operation
             changes = {"start": {"running": True}, "stop": {"running": False},
+                       "restart": {"running": True, "restart": True},
                        "enable": {"startup": "Auto", "delayed": False}, "disable": {"startup": "Disabled"}}
             if action not in changes:
                 return False, "Unsupported service operation"
@@ -46,3 +43,16 @@ class ServicesManager:
             proc = run_command(["sudo", "systemctl", action, name])
             return proc.returncode == 0, proc.stdout
         return False, "Not supported."
+
+    @staticmethod
+    def operations(names, action):
+        from src.core.recovery.integration import service_operation
+        choices = {"start": {"running": True}, "stop": {"running": False}, "restart": {"running": True, "restart": True},
+                   "automatic": {"startup": "Auto", "delayed": False},
+                   "delayed": {"startup": "Auto", "delayed": True}, "manual": {"startup": "Manual"},
+                   "disabled": {"startup": "Disabled"}}
+        if action not in choices or not names:
+            raise RecoveryError("Select services and a supported action")
+        if len(set(name.casefold() for name in names)) != len(names):
+            raise RecoveryError("Duplicate service selection")
+        return [service_operation(name, **choices[action]) for name in names]

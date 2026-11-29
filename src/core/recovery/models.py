@@ -131,6 +131,18 @@ class Handler:
     def apply(self, target: dict, desired: dict) -> None:
         raise NotImplementedError
 
+    def apply_prepared(self, target: dict, desired: dict, original: dict) -> None:
+        self.apply(target, desired)
+
+    def captured_capability(self, target: dict, desired: dict, original: dict, declared: Capability) -> Capability:
+        return declared
+
+    def preview_state(self, state: dict) -> dict:
+        return state
+
+    def journal_state(self, state: dict) -> dict:
+        return state
+
     def restore(self, target: dict, original: dict) -> None:
         raise NotImplementedError
 
@@ -145,6 +157,9 @@ class Handler:
 
     def requires_reboot(self, target: dict) -> bool:
         return False
+
+    def protects_connectivity(self, target: dict, desired: dict) -> bool:
+        return self.connectivity
 
     def owns_partial(self, current: dict, original: dict, proposed: dict) -> bool:
         return known_partial(current, original, proposed)

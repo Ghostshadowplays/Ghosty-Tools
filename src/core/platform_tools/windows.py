@@ -145,7 +145,7 @@ class WindowsTools(BasePlatformTools):
         from src.utils.helpers import run_command
         try:
             # Note: verifyonly doesn't fix things, just checks. Safer for a quick tool.
-            proc = run_command(["sfc", "/verifyonly"])
+            proc = run_command(["sfc", "/verifyonly"], timeout=900)
             return proc.returncode == 0, proc.stdout
         except Exception as e:
             return False, str(e)

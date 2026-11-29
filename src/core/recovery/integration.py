@@ -26,7 +26,7 @@ def get_engine() -> SecurityRecoveryEngine:
             from .watchdog import ConnectivityWatchdog
             backend = WindowsBackend()
             store = RecoveryStore(root)
-            _engine = SecurityRecoveryEngine(store, handlers(backend), app_version=CURRENT_VERSION,
+            _engine = SecurityRecoveryEngine(store, handlers(backend, store), app_version=CURRENT_VERSION,
                 is_admin=is_admin, approve=_approval, watchdog=ConnectivityWatchdog(store),
                 restore_point=backend.restore_point)
         engine = _engine
@@ -53,6 +53,19 @@ def registry_operation(name, value=None, *, exists=True):
 
 def service_operation(name, **desired):
     return Operation("service.config.v1", {"name": name}, desired, f"Configure service {name}")
+
+
+def removal_operation(path, *, cache=False, overwrite_passes=0):
+    target = {"path": str(Path(path).absolute()), "kind": "shred" if overwrite_passes else "cache" if cache else "file"}
+    return Operation("file.remove.v1", target, {"removed": True, "method": "overwrite" if overwrite_passes else "delete",
+                     "passes": overwrite_passes or 1}, "Overwrite selected file; no content backup will be created" if overwrite_passes else "Remove selected file/cache with bounded encrypted recovery")
+
+
+def cleanup_paths(paths, label="Clean selected caches"):
+    operations = [removal_operation(path, cache=Path(path).is_dir()) for path in paths if Path(path).exists()]
+    if not operations:
+        return True, "No matching files or caches were found"
+    return run_operations(label, operations)
 
 
 def run_operations(label: str, operations: list[Operation], *, profile="") -> tuple[bool, str]:

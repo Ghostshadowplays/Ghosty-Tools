@@ -131,7 +131,7 @@ class WindowsBackend:
         return self.ps(r"""
         $s=Get-CimInstance Win32_Service | Where-Object Name -eq $p.name;
         if (!$s) { throw 'Service is unavailable' };
-        $r=Get-Service -Name $p.name;
+        $r=Get-Service | Where-Object Name -eq $p.name;
         $settings=Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\'+$p.name);
         $delay=$settings.PSObject.Properties['DelayedAutoStart'];
         $binary=if ($s.PathName -match '^"?(.+?\.exe)"?(?:\s|$)') {$Matches[1]} else {'[Executable path unavailable]'};
@@ -147,23 +147,41 @@ class WindowsBackend:
     def service_write(self, name, desired):
         require_transaction()
         self.ps("""
+        $service=Get-Service | Where-Object Name -eq $p.name;
+        if (@($service).Count -ne 1) {throw 'The exact service is unavailable'};
         if ($null -ne $p.state.startup) {
           $mode=@{Auto='Automatic';Manual='Manual';Disabled='Disabled'}[$p.state.startup];
           if (!$mode) {throw 'Unsupported service startup mode'};
-          Set-Service -Name $p.name -StartupType $mode;
-          if ($p.state.startup -eq 'Auto') {
+          $service | Set-Service -StartupType $mode;
+          if ($p.state.startup -eq 'Auto' -and $p.state.PSObject.Properties.Name -contains 'delayed') {
             $start=if ($p.state.delayed) {'delayed-auto'} else {'auto'};
             & sc.exe config $p.name 'start=' $start | Out-Null;
             if ($LASTEXITCODE -ne 0) {throw 'Delayed startup configuration failed'}
           }
         };
+        if ($p.state.PSObject.Properties.Name -contains 'delayed') {
+          New-ItemProperty -LiteralPath ('HKLM:\\SYSTEM\\CurrentControlSet\\Services\\'+$p.name) -Name DelayedAutoStart -PropertyType DWord -Value ([int][bool]$p.state.delayed) -Force | Out-Null
+        };
+        if ($p.state.restart) {
+          $service.Refresh();
+          if ($service.Status -ne 'Stopped') {
+            $service | Stop-Service;
+            $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(20))
+          };
+          $service | Start-Service;
+          $service.WaitForStatus('Running',[TimeSpan]::FromSeconds(20))
+        };
         if ($null -ne $p.state.running) {
-          if ($p.state.running) {Start-Service -Name $p.name} else {Stop-Service -Name $p.name};
-          $service=Get-Service -Name $p.name;
+          if ($p.state.running) {$service | Start-Service} else {$service | Stop-Service};
           $wanted=if ($p.state.running) {'Running'} else {'Stopped'};
           $service.WaitForStatus($wanted,[TimeSpan]::FromSeconds(20))
         }
         """, {"name": name, "state": desired})
+
+    def services(self):
+        value = self.ps("@(Get-CimInstance Win32_Service | Sort-Object Name | ForEach-Object {"
+            "@{Name=$_.Name;DisplayName=$_.DisplayName;Status=$_.State;StartType=$_.StartMode}}) | ConvertTo-Json -Compress")
+        return value if isinstance(value, list) else [value] if isinstance(value, dict) else []
 
     def adapters(self):
         result = self.ps("@(Get-NetAdapter | Where-Object Status -eq 'Up' | ForEach-Object {"
@@ -339,11 +357,14 @@ class ServiceHandler(Handler):
     def resource_identity(self, target):
         return {"name": target["name"].casefold()}
 
+    def protects_connectivity(self, target, desired):
+        return target["name"].casefold() in {name.casefold() for name in policy().get("connectivity_services", [])}
+
     def validate(self, target, desired):
         if set(target) != {"name"}:
             raise RecoveryError("Invalid service target")
         name = text(target["name"], 256)
-        if not desired or set(desired) - {"running", "startup", "delayed"}:
+        if not desired or set(desired) - {"running", "startup", "delayed", "restart"}:
             raise RecoveryError("Unsupported service configuration change")
         if "running" in desired and not isinstance(desired["running"], bool):
             raise RecoveryError("Invalid service state")
@@ -351,12 +372,19 @@ class ServiceHandler(Handler):
             raise RecoveryError("Unsupported service startup type")
         if "delayed" in desired and not isinstance(desired["delayed"], bool):
             raise RecoveryError("Invalid delayed startup value")
+        if "delayed" in desired and desired.get("startup") != "Auto":
+            raise RecoveryError("Choose Automatic startup when setting delayed startup")
+        if "restart" in desired and (desired["restart"] is not True or desired.get("running") is not True):
+            raise RecoveryError("A restart must end with the service running")
     def classify(self, target, desired):
         protected = {value.casefold() for value in policy()["blocked_service_stop"]}
-        if target["name"].casefold() in protected and (desired.get("running") is False or desired.get("startup") == "Disabled"):
+        if target["name"].casefold() in protected and (desired.get("running") is False or desired.get("startup") == "Disabled" or desired.get("restart")):
             raise RecoveryError("This critical Windows service is protected against stopping/disabling")
         critical = target["name"].casefold() in {value.casefold() for value in policy()["critical_services"]}
-        return Risk.HIGH if critical else Risk.MEDIUM, Capability.FULL, True
+        network = self.protects_connectivity(target, desired)
+        interrupted_session = network and (desired.get("running") is False or desired.get("restart"))
+        return (Risk.HIGH if critical or network else Risk.MEDIUM,
+                Capability.PARTIAL if desired.get("restart") or interrupted_session else Capability.FULL, True)
 
     def capture(self, target):
         return self.backend.service_read(target["name"])
@@ -366,6 +394,9 @@ class ServiceHandler(Handler):
 
     def restore(self, target, original):
         self.backend.service_write(target["name"], {key: original[key] for key in ("startup", "delayed", "running")})
+
+    def verify(self, current, expected):
+        return matches(current, {key: value for key, value in expected.items() if key != "restart"})
 
 
 class DNSHandler(Handler):
@@ -685,6 +716,33 @@ class FirewallEnabledHandler(FirewallRuleHandler):
         return current["exists"] and (str(current["rule"]["Enabled"]).lower() == "true") == expected["enabled"]
 
 
+class PortFirewallHandler(FirewallRuleHandler):
+    def validate(self, target, desired):
+        if set(target) != {"name", "port", "protocol", "direction"}:
+            raise RecoveryError("Invalid port firewall target")
+        if (not target["name"].startswith("GhostyTools_Port_") or type(target["port"]) is not int
+                or not 1 <= target["port"] <= 65535 or target["protocol"] not in {"TCP", "UDP"}
+                or target["direction"] not in {"Inbound", "Outbound"}):
+            raise RecoveryError("Invalid port firewall request")
+        super().validate({"name": target["name"]}, desired)
+        if desired["exists"] and (desired["rule"]["LocalPort"] != [str(target["port"])] or
+                desired["rule"]["Protocol"] != target["protocol"] or desired["rule"]["Direction"] != target["direction"]):
+            raise RecoveryError("Firewall rule differs from the approved port selection")
+
+    def capture(self, target):
+        from src.core.port_manager import PortManager
+        state = super().capture({"name": target["name"]})
+        state["port_context"] = [row for row in PortManager.listeners()
+                                 if row["port"] == target["port"] and row["protocol"] == target["protocol"]]
+        return state
+
+    def compare_state(self, state):
+        return {key: value for key, value in state.items() if key != "port_context"}
+
+    def owns_partial(self, current, original, proposed):
+        return self.compare_state(current) in (self.compare_state(original), proposed)
+
+
 class SecuritySettingHandler(Handler):
     risk = Risk.HIGH
 
@@ -732,16 +790,21 @@ class SecuritySettingHandler(Handler):
         return current.get("state") in {"EnablePending", "DisablePending"}
 
 
-def handlers(backend=None):
+def handlers(backend=None, store=None):
     backend = backend or WindowsBackend()
     from .accounts import AccountBackend, AccountHandler, AccountPasswordHandler
     accounts = AccountBackend(backend)
     protected_accounts = policy().get("protected_account_sids", [])
-    return {"registry.value.v1": RegistryHandler(), "service.config.v1": ServiceHandler(backend),
+    result = {"registry.value.v1": RegistryHandler(), "service.config.v1": ServiceHandler(backend),
             "network.dns.v1": DNSHandler(backend), "firewall.profiles.v1": FirewallProfilesHandler(backend),
             "firewall.rule.v1": FirewallRuleHandler(backend), "power.active.v1": PowerPlanHandler(backend),
             "file.hosts.v1": HostsHandler(), "process.stop.v1": ProcessHandler(backend),
             "firewall.enabled.v1": FirewallEnabledHandler(backend), "security.setting.v1": SecuritySettingHandler(backend),
+            "port.firewall.v1": PortFirewallHandler(backend),
             "power.cpu_min.v1": PowerSettingHandler(backend), "power.hibernate.v1": HibernationHandler(backend),
             "account.local.v1": AccountHandler(accounts, protected_accounts),
             "account.password.v1": AccountPasswordHandler(accounts, protected_accounts)}
+    if store is not None:
+        from .files import FileRemovalHandler
+        result["file.remove.v1"] = FileRemovalHandler(store)
+    return result
