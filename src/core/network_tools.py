@@ -1,8 +1,6 @@
 import socket
-import requests
 import time
 import logging
-import subprocess
 import sys
 
 logger = logging.getLogger(__name__)
@@ -120,33 +118,8 @@ class NetworkTools:
     @staticmethod
     def get_ip_intelligence():
         """Get local and public IP details."""
-        details = {
-            "local_ip": "N/A",
-            "public_ip": "N/A",
-            "isp": "N/A",
-            "location": "N/A"
-        }
-        try:
-            # Local IP
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("8.8.8.8", 80))
-            details["local_ip"] = s.getsockname()[0]
-            s.close()
-        except Exception as e:
-            logger.error(f"Error getting local IP: {e}")
-
-        try:
-            # Public IP and ISP info
-            response = requests.get("https://ipapi.co/json/", timeout=5)
-            if response.status_code == 200:
-                data = response.json()
-                details["public_ip"] = data.get("ip", "N/A")
-                details["isp"] = data.get("org", "N/A")
-                details["location"] = f"{data.get('city', 'N/A')}, {data.get('region', 'N/A')}, {data.get('country_name', 'N/A')}"
-        except Exception as e:
-            logger.error(f"Error getting public IP info: {e}")
-            
-        return details
+        from src.core.ip_intelligence import get_ip_intelligence
+        return get_ip_intelligence()
 
     @staticmethod
     def benchmark_dns():

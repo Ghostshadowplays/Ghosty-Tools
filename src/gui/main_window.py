@@ -1450,6 +1450,8 @@ class GhostyTool(QMainWindow):
         self.public_ip_label = QLabel("Loading...")
         self.isp_label = QLabel("Loading...")
         self.location_label = QLabel("Loading...")
+        for label in (self.local_ip_label, self.public_ip_label, self.isp_label, self.location_label):
+            label.setTextFormat(Qt.TextFormat.PlainText)
         
         label_style = "color: #d4d4d4; font-size: 13px;"
         self.local_ip_label.setStyleSheet(label_style)
@@ -1463,10 +1465,16 @@ class GhostyTool(QMainWindow):
         ip_layout.addRow(QLabel("Location:"), self.location_label)
         
         refresh_ip_btn = QPushButton("Refresh Network Info")
+        self.refresh_ip_btn = refresh_ip_btn
         refresh_ip_btn.setFixedHeight(35)
         refresh_ip_btn.setStyleSheet("background-color: #1e1e1e; border: 1px solid #333; border-radius: 5px;")
         refresh_ip_btn.clicked.connect(self.refresh_network_info)
         ip_layout.addRow(refresh_ip_btn)
+        self.network_info_status = QLabel("Looking up public IP and network details…")
+        self.network_info_status.setObjectName("MutedText")
+        self.network_info_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.network_info_status.setWordWrap(True)
+        ip_layout.addRow(self.network_info_status)
         
         ip_card.layout.addLayout(ip_layout)
         layout.addWidget(ip_card)
@@ -1530,10 +1538,15 @@ class GhostyTool(QMainWindow):
         self.refresh_network_info()
 
     def refresh_network_info(self):
-        self.local_ip_label.setText("Fetching...")
-        self.public_ip_label.setText("Fetching...")
+        if hasattr(self, "network_worker") and self.network_worker.isRunning():
+            return
+        self.refresh_ip_btn.setEnabled(False)
+        self.network_info_status.setText("Refreshing network information…")
+        self._network_info_generation = getattr(self, "_network_info_generation", 0) + 1
+        generation = self._network_info_generation
         self.network_worker = NetworkWorker(task="ip")
-        self.network_worker.finished.connect(self._on_network_task_finished)
+        self.network_worker.finished.connect(lambda result: self._on_network_task_finished(result)
+            if generation == self._network_info_generation else None)
         self.network_worker.start()
 
     def run_dns_benchmark(self):
@@ -1563,12 +1576,15 @@ class GhostyTool(QMainWindow):
             return
         task = result.get("task")
         data = result.get("data")
+        if task == "ip":
+            self.refresh_ip_btn.setEnabled(True)
         if result.get("error"):
             message = "Network diagnostic failed: " + str(result["error"])
             self.log_signal.emit(message, "error")
             if task == "ip":
                 for label in (self.local_ip_label, self.public_ip_label, self.isp_label, self.location_label):
                     label.setText("Unavailable")
+                self.network_info_status.setText(message)
             elif task == "dns":
                 self.dns_results_list.clear()
                 self.dns_results_list.addItem(message)
@@ -1576,11 +1592,26 @@ class GhostyTool(QMainWindow):
                 self.port_results_text.setPlainText(message)
             return
         if task == "ip":
-            data = data if isinstance(data, dict) else {}
+            if not isinstance(data, dict):
+                for label in (self.local_ip_label, self.public_ip_label, self.isp_label, self.location_label):
+                    label.setText("Unavailable")
+                self.network_info_status.setText("Network lookup returned no usable information. Try refreshing again.")
+                return
             self.local_ip_label.setText(str(data.get("local_ip") or "Unavailable"))
             self.public_ip_label.setText(str(data.get("public_ip") or "Unavailable"))
             self.isp_label.setText(str(data.get("isp") or "Unavailable"))
             self.location_label.setText(str(data.get("location") or "Unavailable"))
+            status = str(data.get("message") or "Network information updated.")
+            self.network_info_status.setText(status)
+            notes = [status]
+            if data.get("metadata_checked_at"):
+                notes.append("ISP/location lookup: " + str(data["metadata_checked_at"]))
+            errors = data.get("errors")
+            if isinstance(errors, (list, tuple)):
+                notes.extend(error for error in errors if isinstance(error, str))
+            self.network_info_status.setToolTip("\n".join(notes))
+            if data.get("status") in {"partial", "unavailable"}:
+                self.log_signal.emit(status, "warning")
         elif task == "dns":
             self.dns_results_list.clear()
             for res in data if isinstance(data, list) else []:

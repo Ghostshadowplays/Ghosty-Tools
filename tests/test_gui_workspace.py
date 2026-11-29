@@ -7,7 +7,7 @@ import traceback
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -113,6 +113,50 @@ class WorkspaceTests(unittest.TestCase):
             self.assertFalse(self.window._session_deep_clean_done)
             notify.assert_not_called()
             report.assert_called_once()
+
+    def test_partial_ip_lookup_keeps_public_address_and_explains_missing_metadata(self):
+        self.window.refresh_ip_btn.setEnabled(False)
+        self.window._on_network_task_finished({"task": "ip", "data": {"local_ip": "192.168.1.10", "public_ip": "8.8.8.8",
+            "isp": "Unavailable", "location": "Unavailable", "status": "partial", "message": "Location lookup temporarily unavailable",
+            "errors": ["ipapi.co: rate limited"]}})
+        self.assertEqual(self.window.public_ip_label.text(), "8.8.8.8")
+        self.assertEqual(self.window.local_ip_label.text(), "192.168.1.10")
+        self.assertIn("temporarily unavailable", self.window.network_info_status.text())
+        self.assertIn("rate limited", self.window.network_info_status.toolTip())
+        self.assertTrue(self.window.refresh_ip_btn.isEnabled())
+
+    def test_network_refresh_does_not_replace_a_running_worker(self):
+        running = Mock()
+        running.isRunning.return_value = True
+        with patch.dict(self.window.__dict__, {"network_worker": running}), patch("src.gui.main_window.NetworkWorker") as factory:
+            self.window.refresh_network_info()
+            factory.assert_not_called()
+
+    def test_late_network_results_cannot_overwrite_a_newer_refresh(self):
+        first, second = Mock(), Mock()
+        first.isRunning.return_value = second.isRunning.return_value = False
+        original = self.window.network_worker
+        generation = getattr(self.window, "_network_info_generation", 0)
+        with (patch.dict(self.window.__dict__, {"network_worker": original, "_network_info_generation": generation}),
+              patch("src.gui.main_window.NetworkWorker", side_effect=[first, second])):
+            self.window.refresh_network_info()
+            first_result = first.finished.connect.call_args.args[0]
+            self.window.refresh_network_info()
+            second_result = second.finished.connect.call_args.args[0]
+            first_result({"task": "ip", "data": {"public_ip": "old result"}})
+            self.assertFalse(self.window.refresh_ip_btn.isEnabled())
+            second_result({"task": "ip", "data": {"public_ip": "new result"}})
+            self.assertTrue(self.window.refresh_ip_btn.isEnabled())
+            self.assertEqual(self.window.public_ip_label.text(), "new result")
+
+    def test_invalid_ip_result_recovers_controls_and_remote_labels_are_plain_text(self):
+        self.window.refresh_ip_btn.setEnabled(False)
+        self.window._on_network_task_finished({"task": "ip", "data": None})
+        self.assertTrue(self.window.refresh_ip_btn.isEnabled())
+        self.assertIn("no usable information", self.window.network_info_status.text())
+        self.window._on_network_task_finished({"task": "ip", "data": {"isp": "<b>Fixture ISP</b>", "errors": None}})
+        self.assertEqual(self.window.isp_label.textFormat(), Qt.TextFormat.PlainText)
+        self.assertEqual(self.window.isp_label.text(), "<b>Fixture ISP</b>")
 
     def test_navigation_keeps_all_page_routes(self):
         self.assertEqual(len(self.window.nav_buttons), 20)
