@@ -2,6 +2,16 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.13
+
+### Changes
+
+- Add recovery safeguards and WinGet publishing (39e7abb)
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.12...v8.0.13
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.13)
+
 ## v8.0.12
 
 ### Changes
