@@ -128,6 +128,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Local manifest testing could not be enabled on this runner.' }
 
       - name: Validate manifests
+        id: validate
         env:
           MANIFEST_DIRECTORY: ${{ steps.manifests.outputs.manifest_dir }}
         run: |
@@ -180,12 +181,31 @@ jobs:
           dotnet-version: '9.0.x'
 
       - name: Submit once or reuse a matching upstream version or pull request
+        id: submission
         if: inputs.submit
         env:
           MANIFEST_DIRECTORY: ${{ steps.manifests.outputs.manifest_dir }}
           WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN || secrets.GH_PAT }}
         run: |
           ./.github/scripts/submit-winget.ps1 -ManifestDirectory $env:MANIFEST_DIRECTORY -Version ($env:RELEASE_TAG.Substring(1))
+
+      - name: Complete verified manifest and CLA checklist items
+        if: inputs.submit
+        env:
+          MANIFEST_DIRECTORY: ${{ steps.manifests.outputs.manifest_dir }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN || secrets.GH_PAT }}
+          WINGET_PULL_NUMBER: ${{ steps.submission.outputs.pr_number }}
+          VALIDATION_RESULT: ${{ steps.validate.outcome }}
+          INSTALLATION_RESULT: ${{ steps.install.outcome }}
+          VERIFICATION_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          $arguments = @('.github/scripts/update-winget-checklist.py', '--manifest-directory', $env:MANIFEST_DIRECTORY,
+            '--version', $env:RELEASE_TAG.Substring(1), '--run-url', $env:VERIFICATION_RUN)
+          if ($env:WINGET_PULL_NUMBER) { $arguments += @('--pull-number', $env:WINGET_PULL_NUMBER) }
+          if ($env:VALIDATION_RESULT -eq 'success') { $arguments += '--validated' }
+          if ($env:INSTALLATION_RESULT -eq 'success') { $arguments += '--installed' }
+          & python @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'WinGet checklist verification/update failed; review the PR before retrying.' }
 
       - name: Report validation result
         if: success()

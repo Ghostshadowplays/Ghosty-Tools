@@ -134,7 +134,7 @@ class WinGetManifestTests(unittest.TestCase):
                     "auth_error": "error:0", "incomplete_search": "error:0", "submit_failure": "error:1"}
         for scenario, result in expected.items():
             environment = {**os.environ, "WINGET_TEST_ROOT": str(ROOT), "WINGET_TEST_FOLDER": str(folder),
-                "WINGET_TEST_SCENARIO": scenario, "WINGET_CREATE_GITHUB_TOKEN": "fixture-token-never-transmitted"}
+                "WINGET_TEST_SCENARIO": scenario, "WINGET_CREATE_GITHUB_TOKEN": "fixture-token-never-transmitted", "GITHUB_OUTPUT": ""}
             process = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", harness],
                 capture_output=True, text=True, timeout=30, env=environment)
             with self.subTest(scenario=scenario):
@@ -153,10 +153,10 @@ class WinGetManifestTests(unittest.TestCase):
         powershell = shutil.which("pwsh")
         assert powershell is not None
         workflow = (ROOT / ".github/workflows/winget-publish.yml").read_text()
-        # Both secret-bearing steps must use the same selection; credentials must
+        # All secret-bearing steps must use the same selection; credentials must
         # remain scoped to those steps, rather than exposed to installation tests.
         selection = "WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN || secrets.GH_PAT }}"
-        self.assertEqual(workflow.count(selection), 2)
+        self.assertEqual(workflow.count(selection), 3)
         self.assertNotIn("github.token", selection)
         for filename in ("winget-publish.yml", "release.yml"):
             document = (ROOT / ".github/workflows" / filename).read_text()

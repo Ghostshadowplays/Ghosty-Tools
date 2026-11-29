@@ -2,6 +2,15 @@ param([string]$ManifestDirectory, [string]$Version)
 
 $ErrorActionPreference = 'Stop'
 
+function Set-WinGetPullOutput {
+    param([long]$Number)
+    if ($Number -le 0) { throw 'Invalid WinGet pull request number' }
+    if ($env:GITHUB_OUTPUT) {
+        "pr_number=$Number" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+        "pr_url=https://github.com/microsoft/winget-pkgs/pull/$Number" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+    }
+}
+
 function Get-WinGetGitHubResponse {
     param([string]$Path)
     $headers = @{ Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28'
@@ -72,12 +81,15 @@ function Invoke-WinGetSubmission {
             $metadata = $pull.Content | ConvertFrom-Json
             $actual = Get-WinGetManifestContent $metadata.head.repo.full_name $metadata.head.sha $installerPath
             Assert-WinGetManifestMatch $expected $actual
+            Set-WinGetPullOutput $item.number
             Write-Output "A matching WinGet submission is already open: $($item.html_url)"
             return
         }
     }
-    & wingetcreate.exe submit $Directory --prtitle "New version: $package version $PackageVersion" --no-open
+    & wingetcreate.exe submit $Directory --prtitle "New version: $package version $PackageVersion" --no-open | Tee-Object -Variable submissionOutput
     if ($LASTEXITCODE -ne 0) { throw "wingetcreate submit failed (exit $LASTEXITCODE)" }
+    $link = [regex]::Match(($submissionOutput -join "`n"), 'https://github\.com/microsoft/winget-pkgs/pull/(\d+)')
+    if ($link.Success) { Set-WinGetPullOutput ([long]$link.Groups[1].Value) }
     Write-Output "Submitted $package $PackageVersion to microsoft/winget-pkgs. Availability depends on Microsoft's checks and merge."
 }
 
