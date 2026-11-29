@@ -136,13 +136,32 @@ again to release the next patch version.
 
 ## Automatic WinGet submission
 
-Add the repository Actions secret **`WINGET_TOKEN`**. Use a GitHub **classic**
-personal access token with the **`public_repo`** scope, as required by
+The workflow prefers the repository Actions secret **`WINGET_TOKEN`**, then
+falls back to the existing **`GH_PAT`** used by the monthly release. The selected
+secret must contain a GitHub **classic** personal access token with the
+**`public_repo`** scope (or the broader `repo` scope), as required by
 [Microsoft's token instructions](https://github.com/microsoft/winget-create/blob/main/doc/token.md).
 The normal repository `GITHUB_TOKEN` cannot open a submission in Microsoft's
 repository. The workflow supplies the secret through
-`WINGET_CREATE_GITHUB_TOKEN` only during submission, never as a command argument.
+`WINGET_CREATE_GITHUB_TOKEN` during the credential check and submission steps,
+never as a command argument.
 Do not put the token in a manifest or commit it to the repository.
+
+If the credential check reports an empty token, add `WINGET_TOKEN` under
+[Settings > Secrets and variables > Actions](https://github.com/Ghostshadowplays/Ghosty-Tools/settings/secrets/actions)
+as a **repository secret**. An Actions variable with that name does not count.
+An environment secret is available only to jobs referencing that environment;
+this workflow does not select an environment. Fork/Dependabot-triggered runs
+also do not receive normal repository secrets. Organisation secrets need access
+to this repository. A fine-grained `GH_PAT` can support other release tasks but
+is not supported by wingetcreate; supply a dedicated classic `WINGET_TOKEN` in
+that case.
+
+After saving a missing secret, a failed job can be retried if it needs no
+workflow changes. To use the new `GH_PAT` fallback, push/merge the workflow fix
+first, then start a new **Publish to WinGet** run on `main`, enter the already
+published tag and check **submit**. Re-running an old workflow run uses its
+original definition. There is no need to rebuild or replace the released EXE.
 
 `GhostyToolWinget/manifests/g/Ghostshadowplays/GhostyTools/8.0.11` supplies the
 maintained package metadata. For each stable release, the workflow creates a

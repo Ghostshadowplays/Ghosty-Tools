@@ -43,7 +43,7 @@ function Get-WinGetManifestContent {
 function Invoke-WinGetSubmission {
     param([string]$Directory, [string]$PackageVersion)
     if ([string]::IsNullOrWhiteSpace($env:WINGET_CREATE_GITHUB_TOKEN)) {
-        throw 'WINGET_TOKEN secret is missing. Add a classic PAT with public_repo scope; GITHUB_TOKEN cannot submit to microsoft/winget-pkgs.'
+        throw 'WinGet submission token is missing. Configure WINGET_TOKEN or GH_PAT as an Actions repository secret containing a classic PAT with public_repo scope. GITHUB_TOKEN cannot submit to microsoft/winget-pkgs.'
     }
     if ($PackageVersion -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or
         (Split-Path -Leaf $Directory) -cne $PackageVersion) { throw 'Manifest folder and release version must agree' }

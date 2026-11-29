@@ -149,6 +149,32 @@ class WinGetManifestTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stdout.decode("utf-8", errors="replace") + process.stderr.decode("utf-8", errors="replace"))
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 required")
+    def test_credentials_prefer_winget_token_allow_release_pat_and_fail_when_empty(self):
+        powershell = shutil.which("pwsh")
+        assert powershell is not None
+        workflow = (ROOT / ".github/workflows/winget-publish.yml").read_text()
+        # Both secret-bearing steps must use the same selection; credentials must
+        # remain scoped to those steps, rather than exposed to installation tests.
+        selection = "WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN || secrets.GH_PAT }}"
+        self.assertEqual(workflow.count(selection), 2)
+        self.assertNotIn("github.token", selection)
+        for filename in ("winget-publish.yml", "release.yml"):
+            document = (ROOT / ".github/workflows" / filename).read_text()
+            self.assertRegex(document, r"(?m)^      GH_PAT:\n        required: false$")
+        step = workflow.split("      - name: Check submission credentials\n", 1)[1].split("      - name:", 1)[0]
+        script = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
+        for token in ("", " ", "fixture-preferred-token", "fixture-release-pat"):
+            process = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+                capture_output=True, text=True, timeout=30, env={**os.environ, "WINGET_CREATE_GITHUB_TOKEN": token})
+            with self.subTest(token_available=bool(token.strip())):
+                self.assertEqual(process.returncode == 0, bool(token.strip()), process.stderr)
+                if token.strip():
+                    self.assertNotIn(token, process.stdout + process.stderr)
+                else:
+                    self.assertIn("WINGET_TOKEN", process.stderr)
+                    self.assertIn("GH_PAT", process.stderr)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 required")
     def test_workflow_powershell_blocks_parse_without_executing_them(self):
         powershell = shutil.which("pwsh")
         assert powershell is not None

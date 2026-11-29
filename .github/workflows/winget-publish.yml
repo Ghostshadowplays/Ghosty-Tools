@@ -22,6 +22,8 @@ on:
     secrets:
       WINGET_TOKEN:
         required: false
+      GH_PAT:
+        required: false
 
 permissions:
   contents: read
@@ -51,10 +53,10 @@ jobs:
       - name: Check submission credentials
         if: inputs.submit
         env:
-          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN || secrets.GH_PAT }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:WINGET_CREATE_GITHUB_TOKEN)) {
-            throw 'Add the WINGET_TOKEN repository secret: a classic PAT with public_repo scope.'
+            throw 'No WinGet submission token is available. Add WINGET_TOKEN under repository Settings > Secrets and variables > Actions, or provide GH_PAT. Use a classic PAT with public_repo scope. Environment secrets must be exposed to this job; fork and Dependabot runs do not receive repository secrets.'
           }
 
       - name: Download the published stable release and verify its version
@@ -181,7 +183,7 @@ jobs:
         if: inputs.submit
         env:
           MANIFEST_DIRECTORY: ${{ steps.manifests.outputs.manifest_dir }}
-          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN || secrets.GH_PAT }}
         run: |
           ./.github/scripts/submit-winget.ps1 -ManifestDirectory $env:MANIFEST_DIRECTORY -Version ($env:RELEASE_TAG.Substring(1))
 

@@ -107,3 +107,17 @@ prepared or created.
 
 See [the framework status](RECOVERY_IMPLEMENTATION_STATUS.md) and
 [WinGet setup](../.github/RELEASING.md#automatic-winget-submission).
+
+## WinGet credential follow-up
+
+The submission workflow now prefers `WINGET_TOKEN` and falls back to `GH_PAT`.
+Both reusable workflow contracts declare the optional fallback, and both
+credential-bearing steps select the same token. Nine focused WinGet tests and
+actionlint passed. Repository secrets could not be inspected locally because
+GitHub CLI is not authenticated; live token availability/scopes remain unverified.
+
+IDE analysis: **working**, four source files submitted:
+`.github/workflows/winget-publish.yml`, `.github/workflows/release.yml`,
+`.github/scripts/submit-winget.ps1`, and `tests/test_winget_release.py`.
+Diagnostics fixed: none reported. Final result: **incomplete coverage**; the
+IDE returned an empty batch without accounting for each requested file.

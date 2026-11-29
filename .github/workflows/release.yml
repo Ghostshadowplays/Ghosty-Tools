@@ -22,6 +22,8 @@ on:
         required: true
       WINGET_TOKEN:
         required: false
+      GH_PAT:
+        required: false
 
 permissions:
   contents: write
