@@ -2,6 +2,17 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.14
+
+### Changes
+
+- Automate verified WinGet PR checklist updates (748d71b)
+- Support GH_PAT fallback for WinGet submissions (742c07b)
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.13...v8.0.14
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.14)
+
 ## v8.0.13
 
 ### Changes
