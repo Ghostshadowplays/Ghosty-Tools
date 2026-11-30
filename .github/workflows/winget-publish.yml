@@ -109,7 +109,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Manifest generation or release checksum verification failed.' }
 
       - name: Save versioned manifests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: winget-manifests-${{ inputs.tag_name }}
           path: ${{ runner.temp }}/winget-package/manifests
@@ -186,7 +186,7 @@ jobs:
 
       - name: Set up the manifest creator runtime
         if: inputs.submit
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '9.0.x'
 
