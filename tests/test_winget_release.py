@@ -152,7 +152,7 @@ class WinGetManifestTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7 required")
     def test_workflow_uses_setup_python_path_when_store_alias_is_first_on_path(self):
         workflow = (ROOT / ".github/workflows/winget-publish.yml").read_text()
-        self.assertEqual(workflow.count("PYTHON_EXECUTABLE: ${{ steps.python.outputs.python-path }}"), 2)
+        self.assertEqual(workflow.count("PYTHON_EXECUTABLE: ${{ steps.python.outputs.python-path }}"), 3)
         self.assertIn("& $env:PYTHON_EXECUTABLE .github/scripts/update-winget-manifests.py", workflow)
         self.assertIn("& $env:PYTHON_EXECUTABLE @arguments", workflow)
         powershell = shutil.which("pwsh")

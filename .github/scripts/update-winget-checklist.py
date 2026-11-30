@@ -11,6 +11,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+import yaml
+
 
 PACKAGE = "Ghostshadowplays.GhostyTools"
 REPO = "repos/microsoft/winget-pkgs"
@@ -53,11 +55,76 @@ def open_pulls(client, version):
             and re.search(version_pattern, item["title"])]
 
 
-def scalar(document, field):
-    values = re.findall(rf"(?m)^{re.escape(field)}:[ \t]*([^\r\n]+)$", document)
-    if len(values) != 1:
-        raise ValueError(f"Expected exactly one {field} in each manifest")
-    return values[0].strip()
+class ManifestLoader(yaml.SafeLoader):
+    """Reject duplicate fields, aliases and excessive nesting before comparing data."""
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            raise ValueError("YAML aliases are unsupported in release manifests")
+        self.manifest_depth = getattr(self, "manifest_depth", 0) + 1
+        self.manifest_nodes = getattr(self, "manifest_nodes", 0) + 1
+        if self.manifest_depth > 48 or self.manifest_nodes > 20000:
+            raise ValueError("Manifest YAML exceeds the complexity limit")
+        try:
+            return super().compose_node(parent, index)
+        finally:
+            self.manifest_depth -= 1
+
+    def construct_mapping(self, node, deep=False):
+        if not isinstance(node, yaml.MappingNode):
+            raise ValueError("Manifest YAML must use named fields")
+        result = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, str):
+                raise ValueError("Manifest field names must be strings")
+            if key in result:
+                raise ValueError("Duplicate manifest field: " + key)
+            result[key] = self.construct_object(value_node, deep=deep)
+        return result
+
+
+def manifest_data(document: str) -> dict:
+    if len(document.encode("utf-8")) > 512 * 1024:
+        raise ValueError("Manifest YAML exceeds the size limit")
+    try:
+        data = yaml.load(document, Loader=ManifestLoader)
+    except yaml.YAMLError:
+        raise ValueError("Invalid or unsupported manifest YAML") from None
+    if not isinstance(data, dict):
+        raise ValueError("Manifest YAML must contain a mapping")
+    return data
+
+
+def manifest_differences(expected, actual, path=""):
+    """Mapping order is presentation; sequence order and scalar types remain significant."""
+    label = path or "<document>"
+    if type(expected) is not type(actual):
+        return [label + " (type)"]
+    if isinstance(expected, dict):
+        differences = []
+        for key in sorted(expected.keys() | actual.keys()):
+            field = f"{path}.{key}" if path else key
+            if key not in expected or key not in actual:
+                differences.append(field)
+            else:
+                differences.extend(manifest_differences(expected[key], actual[key], field))
+            if len(differences) >= 12:
+                break
+        return differences[:12]
+    if isinstance(expected, list):
+        if len(expected) != len(actual):
+            return [label + " (length)"]
+        differences = []
+        for index, (left, right) in enumerate(zip(expected, actual)):
+            differences.extend(manifest_differences(left, right, f"{path}[{index}]"))
+            if len(differences) >= 12:
+                break
+        return differences[:12]
+    if isinstance(expected, str) and path.rsplit(".", 1)[-1] == "InstallerSha256":
+        if re.fullmatch(r"[A-Fa-f0-9]{64}", expected) and re.fullmatch(r"[A-Fa-f0-9]{64}", actual):
+            return [] if expected.casefold() == actual.casefold() else [label]
+    return [] if expected == actual else [label]
 
 
 def normalized(document: str) -> str:
@@ -136,15 +203,21 @@ def update_checklist(client, directory, version, run_url, *, number=None, valida
         raise RuntimeError("The PR must contain exactly the three tested manifest files for one package/version")
     schemas = set()
     for name in MANIFESTS:
-        local = normalized((directory / name).read_text(encoding="utf-8-sig"))
-        if scalar(local, "PackageIdentifier") != PACKAGE or scalar(local, "PackageVersion") != version:
+        local = manifest_data((directory / name).read_text(encoding="utf-8-sig"))
+        if local.get("PackageIdentifier") != PACKAGE or local.get("PackageVersion") != version:
             raise ValueError("Local manifest package/version does not match the submission")
-        schemas.add(scalar(local, "ManifestVersion"))
+        schema = local.get("ManifestVersion")
+        if not isinstance(schema, str) or not re.fullmatch(r"\d+\.\d+\.\d+", schema):
+            raise ValueError("Manifest schema is missing or invalid in " + name)
+        schemas.add(schema)
         remote = client.request(f"repos/{head_repo}/contents/{folder}/{name}?ref={sha}")
         if not remote or remote.get("encoding") != "base64":
             raise RuntimeError("Could not verify the submitted manifests against the tested files")
-        if normalized(base64.b64decode(remote["content"], validate=False).decode("utf-8-sig")) != local:
-            raise RuntimeError("Submitted manifest contents differ from the tested files; checklist was not updated")
+        submitted = manifest_data(base64.b64decode(remote["content"], validate=False).decode("utf-8-sig"))
+        differences = manifest_differences(local, submitted)
+        if differences:
+            fields = ", ".join(json.dumps(field, ensure_ascii=True) for field in differences)
+            raise RuntimeError(f"Submitted manifest {name} differs from the tested data in {fields}; checklist was not updated")
     if len(schemas) != 1 or not re.fullmatch(r"\d+\.\d+\.\d+", next(iter(schemas))):
         raise ValueError("Manifest schemas are missing or inconsistent")
     schema = next(iter(schemas))

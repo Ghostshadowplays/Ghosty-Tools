@@ -7,6 +7,9 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +49,7 @@ class GitHubFixture:
         self.issues = [{"number": 123, "title": "New version: Ghostshadowplays.GhostyTools version 8.0.11"}]
         self.patches = []
         self.remote_changed = False
+        self.remote_transform = None
         self.head_changed = False
         self.published = False
         self.fail_search = False
@@ -70,8 +74,12 @@ class GitHubFixture:
             return deepcopy(self.files)
         if path.startswith("repos/Publisher/winget-pkgs/contents/"):
             name = path.split("?", 1)[0].rsplit("/", 1)[1]
-            text = (self.folder / name).read_bytes() + (b"\n# external edit\n" if self.remote_changed else b"")
-            return {"encoding": "base64", "content": base64.b64encode(text).decode("ascii")}
+            text = (self.folder / name).read_text(encoding="utf-8-sig")
+            if self.remote_changed:
+                text = text.replace("PackageVersion: 8.0.11", "PackageVersion: 8.0.99")
+            if self.remote_transform:
+                text = self.remote_transform(name, text)
+            return {"encoding": "base64", "content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
         if "/check-runs?" in path:
             return {"total_count": len(self.checks), "check_runs": deepcopy(self.checks)}
         if path.startswith("search/issues?"):
@@ -188,3 +196,79 @@ class ChecklistTests(unittest.TestCase):
         self.github.pull.update(state="closed", merged=True)
         self.assertTrue(self.update()["published"])
         self.assertEqual(self.github.patches, [])
+
+    def test_wingetcreate_field_order_indentation_comments_and_quotes_do_not_change_manifest_data(self):
+        def reformatted(_, document):
+            data = yaml.safe_load(document)
+            if "Moniker" in data:
+                data["Moniker"] = data.pop("Moniker")
+            return "# Re-serialized by wingetcreate\n" + yaml.safe_dump(data, sort_keys=True, allow_unicode=True)
+
+        self.github.remote_transform = reformatted
+        result = self.update()
+        self.assertTrue(result["validated"])
+        self.assertEqual(len(self.github.patches), 1)
+
+    def test_installer_hash_casing_is_accepted_without_accepting_a_different_hash(self):
+        self.assertEqual(checklist.manifest_differences({"InstallerSha256": "a" * 64}, {"InstallerSha256": "A" * 64}), [])
+        self.assertTrue(checklist.manifest_differences({"InstallerSha256": "a" * 64}, {"InstallerSha256": "b" * 64}))
+
+    def test_real_installer_changes_still_block_all_checklist_updates_and_name_the_field(self):
+        changes = {"InstallerUrl": "https://example.test/other.exe", "InstallerSha256": "0" * 64, "Architecture": "arm64"}
+        for field, value in changes.items():
+            self.github = GitHubFixture(self.folder)
+
+            def changed(name, document):
+                if not name.endswith(".installer.yaml"):
+                    return document
+                data = yaml.safe_load(document)
+                data["Installers"][0][field] = value
+                return yaml.safe_dump(data)
+
+            self.github.remote_transform = changed
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, field):
+                self.update()
+            self.assertEqual(self.github.patches, [])
+
+    def test_changes_to_optional_fields_or_sequence_order_are_not_ignored(self):
+        for mode in ("add", "remove", "change", "sequence"):
+            self.github = GitHubFixture(self.folder)
+
+            def changed(name, document):
+                if ".locale." not in name:
+                    return document
+                data = yaml.safe_load(document)
+                if mode == "add":
+                    data["LicenseUrl"] = "https://example.test/license"
+                elif mode == "remove":
+                    del data["Moniker"]
+                elif mode == "change":
+                    data["Description"] += "Changed meaning."
+                else:
+                    data["Tags"].reverse()
+                return yaml.safe_dump(data)
+
+            self.github.remote_transform = changed
+            with self.subTest(mode=mode), self.assertRaises(RuntimeError):
+                self.update()
+            self.assertEqual(self.github.patches, [])
+
+    def test_scalar_types_are_compared_without_bool_integer_coercion(self):
+        for left, right in ((True, 1), (False, 0), (1, 1.0), (True, "true")):
+            with self.subTest(left=left, right=right):
+                self.assertTrue(checklist.manifest_differences({"Field": left}, {"Field": right}))
+
+    def test_duplicate_keys_unsafe_tags_aliases_and_multiple_documents_are_rejected(self):
+        invalid = ["PackageIdentifier: A\nPackageIdentifier: A\n", "Tags: &tags [one]\nOther: *tags\n",
+                   "PackageIdentifier: A\n---\nPackageIdentifier: A\n", "- list\n- root\n",
+                   "Field: !!python/object/apply:os.system ['fixture-command']\n", "1: invalid key type\n"]
+        with patch("os.system") as execute:
+            for document in invalid:
+                with self.subTest(document=document), self.assertRaises(ValueError):
+                    checklist.manifest_data(document)
+            execute.assert_not_called()
+
+    def test_excessive_nesting_and_size_are_rejected(self):
+        for document in ("Field: " + "[" * 60 + "0" + "]" * 60, "Field: " + "a" * (512 * 1024)):
+            with self.assertRaises(ValueError):
+                checklist.manifest_data(document)

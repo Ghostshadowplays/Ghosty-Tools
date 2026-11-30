@@ -1,0 +1,2 @@
+# Release automation and its tests only; this is not an application dependency.
+PyYAML==6.0.3

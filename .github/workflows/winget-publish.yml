@@ -89,6 +89,13 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install WinGet verification dependencies
+        env:
+          PYTHON_EXECUTABLE: ${{ steps.python.outputs.python-path }}
+        run: |
+          & $env:PYTHON_EXECUTABLE -m pip install --disable-pip-version-check -r .github/requirements-winget.txt
+          if ($LASTEXITCODE -ne 0) { throw 'WinGet YAML verification dependencies could not be installed.' }
+
       - name: Generate the version folder and all three manifests
         id: manifests
         env:
