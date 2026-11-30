@@ -184,7 +184,7 @@ jobs:
             Out-File dist\GhostyTools-Windows-x64.exe.sha256 -Encoding ascii
 
       - name: Save Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ghosty-release-windows
           path: |
@@ -223,7 +223,7 @@ jobs:
           shasum -a 256 GhostyTools-macOS-arm64 > GhostyTools-macOS-arm64.sha256
 
       - name: Save macOS artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ghosty-release-macos
           path: |
@@ -288,7 +288,7 @@ jobs:
           sha256sum GhostyTools-Linux-x64.deb > GhostyTools-Linux-x64.deb.sha256
 
       - name: Save Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ghosty-release-linux
           path: |
@@ -330,7 +330,7 @@ jobs:
         run: sha256sum ghostytools-sbom.spdx.json > ghostytools-sbom.spdx.json.sha256
 
       - name: Save SBOM artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ghosty-release-sbom
           path: |
