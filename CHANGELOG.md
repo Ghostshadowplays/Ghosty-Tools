@@ -2,6 +2,17 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.15
+
+### Changes
+
+- Add resilient network information lookup (5872d14)
+- Add GPU telemetry and harden WinGet publishing (6c9b1a7)
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.14...v8.0.15
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.15)
+
 ## v8.0.14
 
 ### Changes
