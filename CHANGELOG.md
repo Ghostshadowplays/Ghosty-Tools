@@ -2,6 +2,18 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.17
+
+### What's Changed
+* Bump actions/checkout from 5 to 7 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/79
+* Bump actions/setup-python from 6 to 7 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/80
+* Update pyotp requirement from >=2.12.1 to >=2.12.2 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/78
+
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.16...v8.0.17
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.17)
+
 ## v8.0.16
 
 ### What's Changed
