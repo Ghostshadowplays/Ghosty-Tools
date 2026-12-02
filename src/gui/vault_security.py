@@ -19,7 +19,7 @@ ACTIVITY_EVENTS = {QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Ty
 class ClipboardGuard:
     """Remembers *that* a secret was copied without keeping the secret itself.
 
-    A keyed digest with a random per-session key lets Ghosty Tools clear the
+    A scrypt fingerprint salted with a random per-session key lets Ghosty Tools clear the
     clipboard only while it still holds the copied secret, so text the user
     copied afterwards is never wiped.  The digest key never leaves memory.
     """
@@ -29,7 +29,10 @@ class ClipboardGuard:
         self._digest: bytes | None = None
 
     def _mac(self, text: str) -> bytes:
-        return hmac.new(self._key, text.encode("utf-8", "surrogatepass"), hashlib.sha256).digest()
+        # A memory-hard KDF (scrypt) rather than a fast hash: even the in-memory
+        # fingerprint of a copied password must resist brute force.
+        return hashlib.scrypt(text.encode("utf-8", "surrogatepass"), salt=self._key, n=2 ** 14, r=8, p=1,
+                              maxmem=64 * 1024 * 1024, dklen=32)
 
     def remember(self, text: str) -> None:
         self._digest = self._mac(text) if text else None
