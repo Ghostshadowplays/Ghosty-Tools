@@ -2,6 +2,17 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.18
+
+### What's Changed
+* Feature/roadmap recovery security maintenance by @Ghostshadowplays in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/83
+* Feature/roadmap recovery security maintenance by @Ghostshadowplays in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/84
+
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.17...v8.0.18
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.18)
+
 ## v8.0.17
 
 ### What's Changed
