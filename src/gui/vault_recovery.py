@@ -37,7 +37,10 @@ class VaultRecoveryControls(QWidget):
         dialog.resize(640, 220)
         layout = QVBoxLayout(dialog)
         label = QLabel("This key is shown once and cannot be retrieved later. Store it safely, separately from your backup. "
-                       "It works only with backups exported using this key. Generating a new key does not change older backups.")
+                       "It works only with backups exported using this key. Generating a new key does not change older backups.\n\n"
+                       "Ghosty Tools never stores this key and never sends it, or your vault, to any server. "
+                       "If you lose both your vault master password and this recovery key (or the encrypted backup), "
+                       "your passwords cannot be recovered by anyone, including Ghosty Tools.")
         label.setWordWrap(True)
         layout.addWidget(label)
         field = QLineEdit(self.window.password_manager.generate_recovery_key())

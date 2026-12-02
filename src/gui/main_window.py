@@ -197,6 +197,9 @@ class GhostyTool(QMainWindow):
         self.clipboard_timer = QTimer()
         self.clipboard_timer.setSingleShot(True)
         self.clipboard_timer.timeout.connect(self.clear_clipboard)
+        from src.gui.vault_security import ClipboardGuard, VaultAutoLock
+        self.clipboard_guard = ClipboardGuard()
+        self.vault_auto_lock = VaultAutoLock(self)
 
         # Initialize Update Manager
         self.update_manager = UpdateManager()
@@ -618,12 +621,25 @@ class GhostyTool(QMainWindow):
         return lbl
 
     def clear_clipboard(self):
+        guard = getattr(self, "clipboard_guard", None)
+        if guard is not None and guard.armed:
+            try:
+                current = pyperclip.paste()
+            except Exception:
+                current = None
+            if not guard.still_ours(current):
+                guard.forget()
+                self.log_signal.emit("Clipboard left unchanged: it now holds something you copied later.", "info")
+                return
+            guard.forget()
         pyperclip.copy("")
         self.log_signal.emit("Clipboard cleared for security.", "info")
 
     def copy_to_clipboard(self, text, timeout=30):
         if text:
             pyperclip.copy(text)
+            if timeout and getattr(self, "clipboard_guard", None) is not None:
+                self.clipboard_guard.remember(text)
             if timeout:
                 self.log_signal.emit(f"Copied to clipboard. Will clear in {timeout}s.", "info")
                 self.clipboard_timer.start(timeout * 1000)
@@ -3030,6 +3046,8 @@ class GhostyTool(QMainWindow):
                 except: pass
                 self.refresh_vault_list()
                 self.vault_stack.setCurrentIndex(1)
+                if hasattr(self, "vault_auto_lock"):
+                    self.vault_auto_lock.touch()
                 self.log_signal.emit("Vault unlocked.", "success")
             else:
                 self.log_signal.emit("Failed to unlock vault.", "error")
