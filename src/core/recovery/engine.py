@@ -29,6 +29,8 @@ class SecurityRecoveryEngine:
         self._cancel_lock = threading.Lock()
         self._monitor_position = 0
         self.last_health = {"status": "Warning", "issues": ["Recovery health has not been checked"]}
+        self.last_detailed_health: dict | None = None
+        self._journal = None
 
     def _handler(self, name: str) -> Handler:
         if name not in self.handlers:
@@ -77,6 +79,37 @@ class SecurityRecoveryEngine:
         health = self._health_locked()
         if health["status"] == "Fault":
             raise RecoveryError("Recovery infrastructure is unavailable: " + "; ".join(health["issues"]))
+
+    def health_report(self, *, self_test=True) -> dict:
+        """Detailed component health (storage, journals, snapshots, disk, database, handlers, self-test)."""
+        from .health import health_report
+        return health_report(self, self_test=self_test)
+
+    def snapshot_inventory(self) -> list[dict]:
+        from .health import snapshot_inventory
+        with self.store.locked():
+            return snapshot_inventory(self)
+
+    def operation_journal(self):
+        from .journal import OperationJournal
+        if self._journal is None or self._journal.store is not self.store:
+            self._journal = OperationJournal(self.store)
+        return self._journal
+
+    def record_activity(self, category: str, operation: str, **fields) -> dict:
+        """Record a non-transaction operation in the protected Security Operation Journal."""
+        return self.operation_journal().record(category, operation, **fields)
+
+    def operation_history(self) -> dict:
+        from .journal import unified_history
+        return unified_history(self, self.operation_journal())
+
+    def _require_high_risk_allowed(self, risk: str) -> None:
+        report = self.last_detailed_health
+        if risk == Risk.HIGH.value and report and report.get("block_high_risk"):
+            failed = [check["name"] for check in report["checks"] if check["status"] == "Failed"]
+            raise RecoveryError("High-risk modifications are blocked because recovery components failed their "
+                                "health checks: " + ", ".join(failed) + ". Re-run the health check in Recovery Centre.")
 
     def settings(self) -> dict:
         with self.store.locked():
@@ -234,6 +267,8 @@ class SecurityRecoveryEngine:
                     if required not in plan[destination]["dependencies"]:
                         plan[destination]["dependencies"].append(required)
             order = self._order(plan)
+            self._require_high_risk_allowed(max((op["risk"] for op in plan),
+                                                key=lambda risk: [r.value for r in Risk].index(risk)))
             transaction_id = identifier()
             snapshot = {"schema": 1, "transaction_id": transaction_id, "snapshot_id": identifier("SNAP"),
                         "created": timestamp(), "app_version": self.app_version,
