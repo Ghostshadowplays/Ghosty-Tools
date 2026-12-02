@@ -806,6 +806,8 @@ def handlers(backend=None, store=None):
             "power.cpu_min.v1": PowerSettingHandler(backend), "power.hibernate.v1": HibernationHandler(backend),
             "account.local.v1": AccountHandler(accounts, protected_accounts),
             "account.password.v1": AccountPasswordHandler(accounts, protected_accounts)}
+    from .network import network_handlers
+    result.update(network_handlers(backend))
     if store is not None:
         from .files import FileRemovalHandler
         from .cache_cleanup import ServiceCacheCleanupHandler

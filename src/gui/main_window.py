@@ -1329,6 +1329,14 @@ class GhostyTool(QMainWindow):
         self.scan_worker.finished.connect(self._on_security_scan_finished)
         self.scan_worker.start()
 
+    def show_network_guardian(self):
+        from src.gui.network_guardian import NetworkGuardianDialog
+        if getattr(self, "_network_guardian", None) is None:
+            self._network_guardian = NetworkGuardianDialog(self)
+        self._network_guardian.show()
+        self._network_guardian.raise_()
+        self._network_guardian.activateWindow()
+
     def show_account_management(self, sid=None):
         from src.gui.account_management import AccountManagement
         if not hasattr(self, "_account_management"):
@@ -1472,6 +1480,19 @@ class GhostyTool(QMainWindow):
         
         header = PageHeader("Network Intelligence", "Monitor network status, benchmark DNS, and run speed tests.")
         layout.addWidget(header)
+
+        guardian_card = DashboardCard("NETWORK GUARDIAN")
+        guardian_text = QLabel("Diagnose IPv4, IPv6, DHCP, DNS, routing, VPN and proxy problems and apply verified, "
+                               "recoverable repairs.")
+        guardian_text.setWordWrap(True)
+        guardian_text.setObjectName("MutedText")
+        guardian_card.layout.addWidget(guardian_text)
+        guardian_btn = QPushButton("Open Network Guardian")
+        guardian_btn.setFixedHeight(38)
+        guardian_btn.clicked.connect(self.show_network_guardian)
+        self.network_guardian_btn = guardian_btn
+        guardian_card.layout.addWidget(guardian_btn)
+        layout.addWidget(guardian_card)
         
         # IP Info Card
         ip_card = DashboardCard("NETWORK INFO")
