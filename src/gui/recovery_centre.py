@@ -15,12 +15,74 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLa
                             QVBoxLayout, QWidget, QGridLayout)
 
 from src.core.recovery.integration import get_engine, hardening_profiles, set_approval_handler
+from src.core.recovery.models import capability_guidance
 
 logger = logging.getLogger(__name__)
 
 
 def formatted(value):
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+
+
+STATUS_MARK = {"Healthy": "OK  ", "Warning": "WARN", "Failed": "FAIL"}
+
+
+def health_text(report: dict) -> str:
+    """Readable Recovery Engine Health Monitor report."""
+    lines = [f"Recovery engine health: {report['status']}", report["summary"], f"Checked: {report['checked']}", ""]
+    for check in report["checks"]:
+        critical = " (critical)" if check["critical"] and check["status"] == "Failed" else ""
+        lines.append(f"[{STATUS_MARK.get(check['status'], check['status'])}] {check['name']}{critical}")
+        lines.append(f"       {check['detail']}")
+        for step in check.get("steps", []):
+            lines.append(f"         - {step['step']}: {'passed' if step['passed'] else 'FAILED'}")
+    if report.get("block_all"):
+        lines += ["", "All system modifications are blocked until the critical components pass."]
+    elif report.get("block_high_risk"):
+        lines += ["", "High-risk system modifications are blocked until the failed components pass."]
+    return "\n".join(lines)
+
+
+def inventory_text(rows: list[dict]) -> str:
+    if not rows:
+        return "No recovery snapshots exist yet."
+    lines = []
+    for row in rows:
+        lines.append(f"{row.get('created') or 'Unknown time'}  ·  {row['status']}  ·  {row.get('operation') or 'No operation'}")
+        lines.append(f"    Snapshot: {row['snapshot']}")
+        if row.get("transaction_id"):
+            lines.append(f"    Transaction: {row['transaction_id']} ({row.get('transaction_status', '')})")
+        if row.get("capabilities"):
+            lines.append("    Recovery: " + ", ".join(row["capabilities"]))
+        lines.append("    Restorable now: " + ("Yes" if row.get("restorable") else "No"))
+        if row.get("error"):
+            lines.append("    Problem: " + row["error"])
+        lines.append("")
+    return "\n".join(lines)
+
+
+def journal_text(history: dict) -> str:
+    lines = [history.get("notice", ""), ""]
+    for problem in history.get("problems", []):
+        lines.append("INTEGRITY PROBLEM: " + problem)
+    for entry in history.get("entries", []):
+        lines.append(f"{entry.get('time', '')}  [{entry.get('category', '')}]  {entry.get('operation', '')}  →  {entry.get('result', '')}")
+        for label, key in (("Transaction", "transaction_id"), ("Snapshot", "snapshot"), ("Verification", "verification")):
+            if entry.get(key):
+                value = entry[key] if isinstance(entry[key], str) else json.dumps(entry[key], ensure_ascii=False, default=str)
+                lines.append(f"    {label}: {value}")
+        for label, key in (("Previous state", "previous_state"), ("Requested changes", "requested_changes"),
+                           ("Execution", "execution"), ("Rollback", "rollback")):
+            if entry.get(key):
+                lines.append(f"    {label}: " + json.dumps(entry[key], ensure_ascii=False, default=str)[:1200])
+        for error in entry.get("errors") or []:
+            lines.append("    Error: " + str(error))
+        for warning in entry.get("warnings") or []:
+            lines.append("    Warning: " + str(warning))
+        lines.append("")
+    if not history.get("entries"):
+        lines.append("No operations have been recorded yet.")
+    return "\n".join(lines)
 
 
 class RecoveryTask(QThread):
@@ -140,6 +202,7 @@ class RecoveryController(QObject):
             operations.append({"action": operation["description"], "target": operation["target"],
                                "current": operation["original"], "proposed": operation["desired"],
                                "risk": operation["risk"], "recovery": operation["capability"],
+                               "recovery_explanation": capability_guidance(operation["capability"]),
                                "administrator_required": operation["admin"]})
         value = {"action": payload["label"], "transaction": payload["transaction_id"],
                  "snapshot": payload["snapshot"], "operations": operations,
@@ -240,7 +303,9 @@ class RecoveryCentre(QWidget):
         for index, (label, callback) in enumerate((("Refresh", self.refresh), ("Roll Back", self.rollback),
                 ("View Details", self.details), ("Verify Current State", self.verify),
                 ("Compare / Dry Run", self.assess), ("Export", self.export), ("Delete", self.delete),
-                ("Cancel Pending", self.cancel_pending), ("Acknowledge Manual Recovery", self.acknowledge))):
+                ("Cancel Pending", self.cancel_pending), ("Acknowledge Manual Recovery", self.acknowledge),
+                ("Run Health Check", self.health_check), ("Snapshot Inventory", self.inventory),
+                ("Operation Journal", self.journal))):
             button = QPushButton(label)
             button.clicked.connect(callback)
             row.addWidget(button, index // 3, index % 3)
@@ -377,6 +442,40 @@ class RecoveryCentre(QWidget):
         close.clicked.connect(dialog.accept)
         layout.addWidget(close)
         dialog.exec()
+
+    def show_text(self, title, outcome, render):
+        if "error" in outcome:
+            QMessageBox.warning(self, title, outcome["error"])
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(900, 600)
+        layout = QVBoxLayout(dialog)
+        text = QTextEdit()
+        text.setReadOnly(True)
+        text.setPlainText(render(outcome["value"]))
+        layout.addWidget(text)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
+
+    def health_check(self):
+        self.health_label.setText("Running recovery engine health checks and self-test…")
+        def finished(outcome):
+            if "value" in outcome:
+                report = outcome["value"]
+                self.health_label.setText(f"Recovery health: {report['status']} — {report['summary']}")
+            self.show_text("Recovery Engine Health", outcome, health_text)
+        self.controller.submit(lambda: self.controller.provider().health_report(), finished)
+
+    def inventory(self):
+        self.controller.submit(lambda: self.controller.provider().snapshot_inventory(),
+                               lambda outcome: self.show_text("Recovery Snapshots", outcome, inventory_text))
+
+    def journal(self):
+        self.controller.submit(lambda: self.controller.provider().operation_history(),
+                               lambda outcome: self.show_text("Security Operation Journal", outcome, journal_text))
 
     def details(self):
         transaction = self.selected()

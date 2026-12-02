@@ -31,7 +31,7 @@ Ghosty Tools is a high-performance, modular utility designed to secure and optim
 
 ### 📊 Dashboard & System Overview
 - **Live System Usage:** Real-time monitoring of CPU, RAM, and GPU utilisation with colour-coded health indicators.
-- **System Health Score:** Multi-factor score (0–100) accounting for CPU, RAM, disk, pending reboots, and available updates.
+- **System Health Score:** Transparent 0–100 score built from Security, Performance, Hardware & Storage and Maintenance categories, with fixed documented deductions, no double counting and per-category recommendations (**How is this scored?**). Optimisations applied do not raise the score; only measured state does.
 - **Live System Alerts:** Dynamic alerts for high memory, low disk, pending reboots, and update availability — auto-refreshed every 60 seconds.
 - **Recent Activity:** Persistent log of recent app actions shown on the Dashboard.
 - **System Specifications:** Detailed hardware information (CPU, GPU, RAM, Motherboard) — cross-platform.
@@ -43,9 +43,10 @@ Ghosty Tools is a high-performance, modular utility designed to secure and optim
 - **IP Intelligence:** Display local/public IP, ISP details, and geographic location.
 - **DNS Benchmarker:** Compare response times of major DNS providers to find the fastest one.
 - **Port Scanner:** Check for open ports to identify potential security exposure.
+- **Network Guardian:** Diagnoses IPv4/IPv6, DHCP, APIPA, gateway, DNS, HTTPS, proxy, routing and VPN-route problems using real connection tests, then offers explained, approved and verified repairs. Configuration repairs are recoverable. See the [Network Guardian guide](docs/guides/NETWORK_GUARDIAN.md).
 
 ### 🔧 System Maintenance & Advanced Tools
-- **Full Maintenance:** One-click execution of SFC, DISM, GPUpdate, and CHKDSK.
+- **Full System Maintenance:** A dedicated GhostyWare maintenance window covering repair, cleanup, registry and task repair, services, network, disk, performance and final verification. You review the plan first (broad or irreversible steps are opt-in), progress reflects finished steps, every step is verified, settings changes are recovery-backed, and the completion screen separates verified, unverified, failed and skipped work. See the [maintenance guide](docs/guides/FULL_SYSTEM_MAINTENANCE.md).
 - **Hosts File Editor:** Safe GUI for managing system-level domain mapping and telemetry blocking.
 - **DNS Flush & Network Repair:** Quickly clear DNS cache or run a full network repair sequence.
 - **Windows Updates:** Check for and initiate Windows Update installations.
@@ -55,7 +56,8 @@ Ghosty Tools is a high-performance, modular utility designed to secure and optim
 - **Privacy Audit:** Scans for privacy-invasive settings and helps disable them.
 - **Browser Privacy Cleaner:** Clear cookies, cache, and history across Chrome, Firefox, Edge, and Safari.
 - **File Shredder:** Overwrite and delete selected files with tracked, non-recoverable operations. Physical erasure on SSDs, snapshots and external copies cannot be guaranteed.
-- **Vulnerability Scanner:** Checks Windows Defender, Firewall, UAC, SMBv1, RDP exposure, Windows Update status, autorun entries, BitLocker, Guest account, and open ports (11 checks on Windows, 5 on Linux).
+- **Vulnerability Scanner:** Checks Windows Defender, Firewall, UAC, SMBv1, RDP exposure, Windows Update status, autorun entries, BitLocker, Guest account, and open ports (11 checks on Windows, 5 on Linux). Every finding explains its severity (Critical to Informational), why it matters, the detected configuration, the recommended action, and whether Ghosty Tools can fix it reversibly. Passing and unavailable checks are never reported as vulnerabilities. See the [scanner guide](docs/guides/SECURITY_SCANNER.md).
+- **Recovery Centre:** Every system change is snapshotted, previewed, verified and journalled, with rollback, a snapshot inventory that detects corrupted or missing snapshots, a Recovery Engine Health Monitor with a self-test, and a tamper-evident Security Operation Journal. See the [Recovery Centre guide](docs/guides/RECOVERY_CENTRE.md).
 
 ### 🖥️ Hardware & Sensors
 - **Live Sensor Data:** Real-time CPU/GPU temperatures, fan speeds, and voltages via LibreHardwareMonitor.
@@ -78,7 +80,8 @@ Ghosty Tools is a high-performance, modular utility designed to secure and optim
 - **ShadowKeys Vault:** Store a site, encrypted username/email and password, with compatibility for existing Fernet/PBKDF2 vaults.
 - **Authenticator:** Offline 6-digit TOTP codes, a 30-second countdown, QR image/manual import, search and encrypted entries protected by the same vault master password. See the [authenticator guide](docs/AUTHENTICATOR.md).
 - **Portable Vault Recovery:** Export authenticated AES-256-GCM backups protected by an Argon2id-derived recovery key. Recover on another PC using both the backup and its key. See the [recovery guide](docs/VAULT_RECOVERY.md).
-- **Clipboard Security:** Copied passwords are automatically cleared after 30 seconds.
+- **Clipboard Security:** Copied passwords are cleared after 30 seconds, but only if the clipboard still holds them.
+- **Auto-lock:** The vault locks after 5 minutes without keyboard or mouse input. See the [ShadowKeys guide](docs/guides/SHADOWKEYS.md).
 
 **Find a tool (Ctrl+K)** also searches apps and actions inside pages. Search for **WizTree** to select its Apps catalogue row, or **Verify Files** to reach that Windows utility. Choosing a search result navigates to the control without running its action.
 
@@ -98,9 +101,13 @@ Ghosty Tools supports **Windows**, **Linux**, and **macOS**.
 - **Linux:** UFW firewall management, package manager detection (apt/dnf/pacman/zypper), autostart `.desktop` management, and native log viewing.
 - **macOS:** Homebrew integration, app residue cleaning, and native maintenance scripts.
 
-> **Note for Linux & macOS users:** Core features (Dashboard, Network Hub, Security Scanner, Task Manager, Privacy Audit, Password Vault) are fully functional on all platforms. Some Windows-specific features (Debloat, Registry Tweaks, Tidy Desktop, Game Compatibility Analyzer, Event Viewer) are automatically hidden or replaced with a platform notice on non-Windows systems. macOS support continues to expand — see [LINUX_SUPPORT.md](LINUX_SUPPORT.md) for build instructions and a full feature matrix.
+> **Note for Linux & macOS users:** Core features (Dashboard, Network Hub, Security Scanner, Task Manager, Privacy Audit, Password Vault) are fully functional on all platforms. Some Windows-specific features (Debloat, Registry Tweaks, Tidy Desktop, Game Compatibility Analyzer, Event Viewer) are automatically hidden or replaced with a platform notice on non-Windows systems. macOS support continues to expand. See the [compatibility matrix](docs/guides/COMPATIBILITY.md) for details.
 
-See [LINUX_SUPPORT.md](LINUX_SUPPORT.md) for Linux build instructions.
+See the [platform compatibility matrix](docs/guides/COMPATIBILITY.md) for exactly what each feature does on each operating system, and [LINUX_SUPPORT.md](LINUX_SUPPORT.md) for Linux build instructions.
+
+## 📚 Documentation
+- [Installation](docs/guides/INSTALLATION.md) · [Getting Started](docs/guides/GETTING_STARTED.md) · [Troubleshooting](docs/guides/TROUBLESHOOTING.md) · [FAQ](docs/guides/FAQ.md)
+- [Recovery Centre](docs/guides/RECOVERY_CENTRE.md) · [ShadowKeys](docs/guides/SHADOWKEYS.md) · [Security Scanner](docs/guides/SECURITY_SCANNER.md) · [Network Guardian](docs/guides/NETWORK_GUARDIAN.md) · [Full System Maintenance](docs/guides/FULL_SYSTEM_MAINTENANCE.md)
 
 ## 📦 Install via Winget
 
@@ -153,12 +160,13 @@ python main.py
 ## 🔒 Security Policy
 - **No Data Collection:** Ghosty Tools operates entirely locally. No passwords or system data are ever transmitted externally.
 - **Secure Commands:** All system operations use secure `subprocess` calls without shell execution (where possible) to prevent command injection.
-- **Encryption:** ShadowKeys uses industry-standard Fernet (AES) encryption with secure key derivation (PBKDF2-HMAC-SHA256).
+- **Encryption:** ShadowKeys uses Fernet (AES) from the `cryptography` library with PBKDF2-HMAC-SHA256 key derivation (600,000 iterations for new vaults; existing vaults keep their original factor). Portable backups use AES-256-GCM with Argon2id. No custom cryptography is used.
 - **Key Verification:** The vault includes a verification block to ensure the master password is correct before attempting to decrypt your data.
 - **Local Storage:** All config, vault, and log files are stored in platform-specific directories with restricted permissions:
   - **Windows:** `%APPDATA%\GhostyTools\`
   - **Linux/macOS:** `~/.config/GhostyTools/`
-- **Clipboard Security:** Copied passwords are automatically cleared from the clipboard after 30 seconds.
+- **Clipboard Security:** Copied passwords are cleared from the clipboard after 30 seconds unless you have copied something else since.
+- **Recovery & Journalling:** System changes are snapshotted, verified and recorded in an HMAC-chained journal. Secrets are redacted before anything is logged.
 - **Least Privilege:** The application launches with standard user privileges. Admin elevation is only requested when performing system-level operations.
 
 ## 📝 License

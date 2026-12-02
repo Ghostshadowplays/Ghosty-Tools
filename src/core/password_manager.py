@@ -17,6 +17,15 @@ from cryptography.hazmat.backends import default_backend
 
 logger = logging.getLogger(__name__)
 
+# PBKDF2-HMAC-SHA256 work factors. Existing vaults keep the factor they were
+# created with (recorded in metadata, or the legacy default when absent) so no
+# vault ever becomes unreadable; new and recovered vaults use the current
+# OWASP-recommended factor.
+LEGACY_KDF_ITERATIONS = 390000
+KDF_ITERATIONS = 600000
+KDF_ITERATION_BOUNDS = (100000, 10000000)
+
+
 class PasswordManager:
     def __init__(self, db_path):
         self.db_path = db_path
@@ -89,13 +98,15 @@ class PasswordManager:
             logger.error("Local vault could not be inspected; initialization cancelled")
             return False
         salt = secrets.token_bytes(16)
-        self.key = self._derive_key(master_password, salt)
+        self.key = self._derive_key(master_password, salt, KDF_ITERATIONS)
         self.cipher = Fernet(self.key)
         
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
             cursor.execute("INSERT OR REPLACE INTO metadata (key, value) VALUES ('salt', ?)", (salt,))
+            cursor.execute("INSERT OR REPLACE INTO metadata (key, value) VALUES ('kdf_iterations', ?)",
+                           (str(KDF_ITERATIONS).encode("ascii"),))
             # Store a verification block to check password later
             verify_block = self.cipher.encrypt(b"VERIFY_KEY_OK")
             cursor.execute("INSERT OR REPLACE INTO metadata (key, value) VALUES ('verify', ?)", (verify_block,))
@@ -125,12 +136,18 @@ class PasswordManager:
             salt = salt_row[0]
             cursor.execute("SELECT value FROM metadata WHERE key = 'verify'")
             verify_row = cursor.fetchone()
+            cursor.execute("SELECT value FROM metadata WHERE key = 'kdf_iterations'")
+            iterations_row = cursor.fetchone()
             conn.close()
             
             if not verify_row:
                 return False
+            iterations = self._stored_iterations(iterations_row)
+            if iterations is None:
+                logger.error("Vault key-derivation metadata is invalid; unlock refused")
+                return False
             
-            self.key = self._derive_key(master_password, salt)
+            self.key = self._derive_key(master_password, salt, iterations)
             self.cipher = Fernet(self.key)
             
             # This will raise InvalidToken if password is wrong
@@ -209,13 +226,38 @@ class PasswordManager:
             logger.error(f"Failed to delete password: {e}")
             return False
 
-    def _derive_key(self, password, salt):
+    @staticmethod
+    def _stored_iterations(row):
+        """Work factor recorded for this vault; legacy vaults have none."""
+        if row is None:
+            return LEGACY_KDF_ITERATIONS
+        try:
+            value = int(bytes(row[0]).decode("ascii"))
+        except (TypeError, ValueError, UnicodeDecodeError):
+            return None
+        low, high = KDF_ITERATION_BOUNDS
+        return value if low <= value <= high else None
+
+    def kdf_parameters(self):
+        """Public description of the local vault's key derivation, for the security review."""
+        iterations = LEGACY_KDF_ITERATIONS
+        try:
+            with closing(sqlite3.connect(self.db_path)) as connection:
+                iterations = self._stored_iterations(connection.execute(
+                    "SELECT value FROM metadata WHERE key='kdf_iterations'").fetchone())
+        except sqlite3.Error:
+            pass
+        return {"algorithm": "PBKDF2-HMAC-SHA256", "iterations": iterations, "salt_bytes": 16,
+                "cipher": "Fernet (AES-128-CBC + HMAC-SHA256)", "current_recommendation": KDF_ITERATIONS,
+                "legacy": iterations is not None and iterations < KDF_ITERATIONS}
+
+    def _derive_key(self, password, salt, iterations=LEGACY_KDF_ITERATIONS):
         """Derives a 32-byte key using PBKDF2."""
         kdf = PBKDF2HMAC(
             algorithm=hashes.SHA256(),
             length=32,
             salt=salt,
-            iterations=390000,
+            iterations=iterations,
             backend=default_backend()
         )
         return base64.urlsafe_b64encode(kdf.derive(password.encode()))
@@ -311,7 +353,7 @@ class PasswordManager:
             if self.exists() and (not replace or self.cipher is None):
                 raise VaultRecoveryError("Unlock your existing vault and explicitly approve replacement first.")
             salt = secrets.token_bytes(16)
-            new_key = self._derive_key(new_master_password, salt)
+            new_key = self._derive_key(new_master_password, salt, KDF_ITERATIONS)
             cipher = Fernet(new_key)
             encrypted = [(site, cipher.encrypt(password.encode("utf-8")), cipher.encrypt(usernames[site].encode("utf-8")))
                          for site, password in entries.items()]
@@ -337,7 +379,8 @@ class PasswordManager:
                     connection.executemany("INSERT INTO passwords (site, encrypted_password, encrypted_username) VALUES (?, ?, ?)", encrypted)
                     connection.executemany("INSERT INTO authenticators (id, encrypted_entry) VALUES (?, ?)", encrypted_auth)
                     connection.executemany("INSERT INTO metadata VALUES (?, ?)",
-                                           [("salt", salt), ("verify", cipher.encrypt(b"VERIFY_KEY_OK"))])
+                                           [("salt", salt), ("verify", cipher.encrypt(b"VERIFY_KEY_OK")),
+                                            ("kdf_iterations", str(KDF_ITERATIONS).encode("ascii"))])
                     rows = connection.execute("SELECT site, encrypted_password, encrypted_username FROM passwords").fetchall()
                     auth_rows = connection.execute("SELECT id, encrypted_entry FROM authenticators").fetchall()
                     if ({site: cipher.decrypt(value).decode("utf-8") for site, value, _ in rows} != entries or

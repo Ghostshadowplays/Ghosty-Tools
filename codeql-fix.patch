@@ -1,0 +1,45 @@
+From b8e9a447a06cf1179ad90c743cefd19794b639eb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 22:29:49 +0000
+Subject: [PATCH] ShadowKeys: use scrypt for the clipboard fingerprint instead
+ of HMAC-SHA256
+
+CodeQL py/weak-sensitive-data-hashing flagged hashing the copied password
+with SHA-256. The in-memory fingerprint used to decide whether the clipboard
+still holds the copied secret now uses hashlib.scrypt (N=2^14, r=8, p=1)
+salted with a random per-session key.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_016qjA5SeFZ9XvWhqhrgWqNg
+---
+ src/gui/vault_security.py | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/vault_security.py b/src/gui/vault_security.py
+index cf1c800..45a5616 100644
+--- a/src/gui/vault_security.py
++++ b/src/gui/vault_security.py
+@@ -19,7 +19,7 @@ ACTIVITY_EVENTS = {QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Ty
+ class ClipboardGuard:
+     """Remembers *that* a secret was copied without keeping the secret itself.
+ 
+-    A keyed digest with a random per-session key lets Ghosty Tools clear the
++    A scrypt fingerprint salted with a random per-session key lets Ghosty Tools clear the
+     clipboard only while it still holds the copied secret, so text the user
+     copied afterwards is never wiped.  The digest key never leaves memory.
+     """
+@@ -29,7 +29,10 @@ class ClipboardGuard:
+         self._digest: bytes | None = None
+ 
+     def _mac(self, text: str) -> bytes:
+-        return hmac.new(self._key, text.encode("utf-8", "surrogatepass"), hashlib.sha256).digest()
++        # A memory-hard KDF (scrypt) rather than a fast hash: even the in-memory
++        # fingerprint of a copied password must resist brute force.
++        return hashlib.scrypt(text.encode("utf-8", "surrogatepass"), salt=self._key, n=2 ** 14, r=8, p=1,
++                              maxmem=64 * 1024 * 1024, dklen=32)
+ 
+     def remember(self, text: str) -> None:
+         self._digest = self._mac(text) if text else None
+-- 
+2.43.0
+

@@ -17,4 +17,7 @@ Recovery keys contain 256 random bits. Backups use AES-256-GCM, a fresh 96-bit n
 
 The recovery key is requested for each export; it is not saved in application settings, snapshots or logs. A newly generated key works with backups exported using that key. It does not change older backups, and losing it requires making a new key and backup while the local vault remains accessible. There is no developer master key or server recovery service.
 
-Local vaults remain encrypted in their existing compatible format. Portable backup encryption is independent of Windows, DPAPI, hardware and the local master password. Passwords and keys are present in application memory while used; clearing Python objects is a best-effort measure, not a guarantee of physical memory erasure.
+Local vaults remain encrypted in their existing compatible format. A vault recovered from a backup is re-encrypted locally with PBKDF2-HMAC-SHA256 at 600,000 iterations; older vaults keep their original factor. Portable backup encryption is independent of Windows, DPAPI, hardware and the local master password. Passwords and keys are present in application memory while used; clearing Python objects is a best-effort measure, not a guarantee of physical memory erasure.
+
+
+> **Warning:** If you lose both your vault master password and your recovery material (the recovery key or the encrypted backup), your passwords cannot be recovered by anyone. Vault contents and recovery keys are never transmitted to any server.

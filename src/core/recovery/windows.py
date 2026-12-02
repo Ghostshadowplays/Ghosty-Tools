@@ -84,6 +84,13 @@ REGISTRY = {
     "fast_startup": ("HKLM", r"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", 4),
     "apps_light_theme": ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 4),
     "system_light_theme": ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 4),
+    # Full System Maintenance configuration (previously applied without snapshots)
+    "wait_to_kill_service": ("HKLM", r"SYSTEM\CurrentControlSet\Control", "WaitToKillServiceTimeout", 1),
+    "wait_to_kill_app": ("HKCU", r"Control Panel\Desktop", "WaitToKillAppTimeout", 1),
+    "hung_app_timeout": ("HKCU", r"Control Panel\Desktop", "HungAppTimeout", 1),
+    "auto_end_tasks": ("HKCU", r"Control Panel\Desktop", "AutoEndTasks", 1),
+    "visual_fx": ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects", "VisualFXSetting", 4),
+    "priority_separation": ("HKLM", r"SYSTEM\CurrentControlSet\Control\PriorityControl", "Win32PrioritySeparation", 4),
 }
 
 
@@ -806,6 +813,8 @@ def handlers(backend=None, store=None):
             "power.cpu_min.v1": PowerSettingHandler(backend), "power.hibernate.v1": HibernationHandler(backend),
             "account.local.v1": AccountHandler(accounts, protected_accounts),
             "account.password.v1": AccountPasswordHandler(accounts, protected_accounts)}
+    from .network import network_handlers
+    result.update(network_handlers(backend))
     if store is not None:
         from .files import FileRemovalHandler
         from .cache_cleanup import ServiceCacheCleanupHandler
