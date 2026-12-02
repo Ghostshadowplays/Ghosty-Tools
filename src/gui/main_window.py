@@ -5054,12 +5054,34 @@ rm -- "$0"
         box.exec()
 
     def run_system_maintenance(self):
-        self.log_signal.emit("Starting Full System Maintenance (8 phases)...", "info")
-        self.maint_thread = MaintenanceWorker(self.system_drive, False)
+        """Open the Full System Maintenance window (one session at a time)."""
+        from src.core.maintenance import build_plan
+        from src.gui.maintenance_window import MaintenanceWindow
+        existing = getattr(self, "maintenance_window", None)
+        if existing is not None and (existing.running or existing.isVisible()):
+            existing.show()
+            existing.raise_()
+            existing.activateWindow()
+            return
+        reduced = bool(getattr(self, "_app_settings", {}).get("reduce_animations", False))
+        self.maintenance_window = MaintenanceWindow(self, build_plan(sys.platform, self.system_drive), reduced)
+        self.maintenance_window.reduce_motion.setChecked(reduced)
+        self.maintenance_window.start_requested.connect(self._start_system_maintenance)
+        self.maintenance_window.show()
+
+    def _start_system_maintenance(self, options):
+        from src.core.maintenance import build_plan, select_steps
+        if getattr(self, "maint_thread", None) is not None and self.maint_thread.isRunning():
+            QMessageBox.information(self, "Maintenance", "Maintenance is already running.")
+            return
+        steps = select_steps(build_plan(sys.platform, self.system_drive), options)
+        self.log_signal.emit(f"Starting Full System Maintenance ({len(steps)} steps)...", "info")
+        self.maint_thread = MaintenanceWorker(self.system_drive, False, plan=steps)
         self.maint_thread.output.connect(self.log_to_terminal)
         self.maint_thread.finished.connect(self._on_maintenance_finished)
         self.maint_thread.phase_changed.connect(
             lambda title: self.log_signal.emit(f"[Maintenance] {title}", "info"))
+        self.maintenance_window.attach(self.maint_thread, steps)
         self.maint_thread.start()
 
         # Start background health monitor alongside maintenance
@@ -5068,16 +5090,20 @@ rm -- "$0"
         self._health_agent.start()
 
     def _on_maintenance_finished(self, res):
-        self._session_maintenance_done = True
+        summary = getattr(getattr(self, "maint_thread", None), "summary", None) or {}
+        self._session_maintenance_done = summary.get("outcome") in {"Successfully completed", "Completed with warnings"}
         # Stop health monitor
         if hasattr(self, '_health_agent') and self._health_agent is not None:
             self._health_agent.stop()
             self._health_agent = None
-        self.log_signal.emit(res, "success")
+        success = summary.get("outcome") == "Successfully completed"
+        self.log_signal.emit(res, "success" if success else "warning")
         QTimer.singleShot(2000, self.progress_bar.hide)
-        self.notify_tray("Maintenance Complete", res[:120])
-        self.log_activity("Full system maintenance completed")
-        QMessageBox.information(self, "Maintenance", res)
+        self.notify_tray("Maintenance " + summary.get("outcome", "finished"), res[:120])
+        self.log_activity("Full system maintenance: " + summary.get("outcome", "finished"))
+        window = getattr(self, "maintenance_window", None)
+        if window is None or not window.isVisible():
+            QMessageBox.information(self, "Maintenance", res)
 
     def run_disk_cleanup(self):
         reply = QMessageBox.question(

@@ -73,6 +73,27 @@ class WorkspaceTests(unittest.TestCase):
 
     def setUp(self):
         self.window.tool_search.clear()
+
+    def test_roadmap_windows_and_health_breakdown(self):
+        self.window.update_system_usage()
+        result = self.window._last_health_result
+        self.assertIn("Security", result["excluded"])
+        self.assertIn("weight", self.window.dashboard.health_circle.toolTip())
+        with patch("src.gui.main_window.QMessageBox.exec"):
+            self.window.show_health_score_details()
+        self.window.run_system_maintenance()
+        maintenance = self.window.maintenance_window
+        self.assertTrue(maintenance.isVisible())
+        options = maintenance.selected_options()
+        for step in maintenance.plan:
+            self.assertEqual(options[step.id], step.default_enabled or step.id == "recovery_health")
+        self.window.run_system_maintenance()  # second request reuses the open window
+        self.assertIs(self.window.maintenance_window, maintenance)
+        maintenance.close()
+        self.window.show_network_guardian()
+        self.assertTrue(self.window._network_guardian.isVisible())
+        self.window._network_guardian.close()
+        self.assertTrue(hasattr(self.window, "network_guardian_btn"))
         self.window._filter_navigation("")
         self.window.log_toggle.setChecked(False)
 
