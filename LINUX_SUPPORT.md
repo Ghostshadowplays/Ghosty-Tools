@@ -2,7 +2,7 @@
 
 Ghosty Tools is fully cross-platform with native support for Linux desktop environments.
 
-## Status: Stable — v7.3.6
+## Status: Stable — v8.0.17
 
 Core features have **platform-specific Linux implementations**. Windows-only features (Debloat, Registry Tweaks, Tidy Desktop, Game Analyzer, Event Viewer) are automatically hidden or replaced with a platform notice when running on Linux.
 
@@ -20,8 +20,10 @@ Core features have **platform-specific Linux implementations**. Windows-only fea
 | Task / Process Manager | ✅ Full |
 | Privacy Audit & Browser Cleaner | ✅ Full |
 | Secure File Shredder | ✅ Full |
-| System Maintenance (apt/dnf/pacman/zypper) | ✅ Package-manager aware |
-| Security Scanner (ufw, ssh, sudo, world-writable checks) | ✅ Full (5 checks) |
+| Full System Maintenance | ⚠️ APT systems only (update, upgrade, autoremove, clean) plus journal vacuum. Other package managers: nothing is changed. |
+| Network Guardian | ⚠️ Diagnostics (with `ip`), connectivity tests, DNS flush via systemd-resolved |
+| Recovery Centre / Operation Journal | ⚠️ Health checks and journal only (no Linux change handlers) |
+| Security Scanner (ufw, ssh, sudo, world-writable checks) | ✅ Full (5 checks, explained findings) |
 | Password Generator & ShadowKeys Vault | ✅ Full |
 | Hardware Specs (CPU, GPU, RAM, Board) | ✅ Full (via lscpu, lspci, /sys) |
 | Linux Autostart Manager | ✅ Full (~/.config/autostart/) |
@@ -54,7 +56,7 @@ All persistent data is stored safely in the user home directory:
 
 ## Package Manager Detection
 
-Ghosty Tools automatically detects your Linux package manager at startup and uses it throughout maintenance and cleanup operations. Supported:
+Ghosty Tools detects your Linux package manager at startup and uses it for the Software Installer and cleanup helpers. Full System Maintenance currently runs package updates on APT-based systems only. Detected managers:
 
 - `apt` (Debian, Ubuntu, Mint)
 - `dnf` (Fedora, RHEL)

@@ -29,7 +29,6 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 from typing import Callable
 
 logger = logging.getLogger(__name__)
