@@ -766,6 +766,7 @@ class GhostyTool(QMainWindow):
         # Connect buttons
         self.dashboard.scan_btn.clicked.connect(self.run_security_scan)
         self.dashboard.tune_btn.clicked.connect(self.run_system_maintenance)
+        self.dashboard.health_details_btn.clicked.connect(self.show_health_score_details)
         self.dashboard.system_refresh_btn.clicked.connect(self.update_specs)
         self.dashboard.system_copy_btn.clicked.connect(
             lambda: QApplication.clipboard().setText(self.dashboard.system_details.toPlainText())
@@ -1339,46 +1340,54 @@ class GhostyTool(QMainWindow):
             self.log_signal.emit("Security scan failed or returned no results.", "error")
             return
 
-        for entry in issues:
-            # Support both old 2-tuple and new 3-tuple format
-            if len(entry) == 3:
-                issue, severity, action_key = entry
-            else:
-                issue, severity = entry
-                action_key = None
-
+        from src.core.security_findings import describe, findings_from_report, summary
+        findings = findings_from_report(issues, sys.platform)
+        for finding in findings:
+            action_key = finding.action_key
+            label = finding.severity if finding.status == "issue" else (
+                "Pass" if finding.status == "pass" else "Unavailable")
             prefix = "[>] " if action_key else "[ ] "
-            item = QListWidgetItem(f"{prefix}[{severity}] {issue}")
+            item = QListWidgetItem(f"{prefix}[{label}] {finding.name}")
             item.setData(Qt.ItemDataRole.UserRole, action_key)
+            item.setData(Qt.ItemDataRole.UserRole + 1, finding.data())
+            tip = describe(finding)
+            tip += "\n\nDouble-click to review and take action." if action_key else "\n\nDouble-click for details."
+            item.setToolTip(tip)
 
-            if action_key:
-                item.setToolTip("Double-click to take action on this item.")
-            else:
-                item.setToolTip("No quick action available for this item.")
-
-            if severity in ("Critical", "High"):
+            if finding.status != "issue":
+                item.setForeground(QColor("#8a8a8a"))
+            elif finding.severity in ("Critical", "High"):
                 item.setForeground(Qt.GlobalColor.red)
-            elif severity == "Medium":
+            elif finding.severity == "Medium":
                 item.setForeground(QColor("orange"))
             else:
-                item.setForeground(Qt.GlobalColor.green)
+                item.setForeground(QColor("#e5c07b"))
 
             self.security_list.addItem(item)
 
+        self._session_last_security_findings = [finding.data() for finding in findings]
         self._session_last_security_results = list(issues)
-        highs = sum(1 for e in issues if (e[1] if len(e) >= 2 else "") in ("Critical", "High"))
-        self.log_signal.emit("Security scan completed. Double-click an item to act on it.", "success")
+        counts = summary(findings)
+        highs = counts["vulnerabilities"]["Critical"] + counts["vulnerabilities"]["High"]
+        found = sum(counts["vulnerabilities"].values())
+        self.log_signal.emit(f"Security scan completed: {found} finding(s), {counts['passed']} passed, "
+                             f"{counts['unavailable']} unavailable. Double-click an item for details.", "success")
         self.notify_tray("Security Scan Complete",
-                         f"{len(issues)} items checked ({highs} high/critical).")
-        self.log_activity(f"Security scan: {len(issues)} issues found")
+                         f"{counts['total_checks']} items checked ({highs} high/critical).")
+        self.log_activity(f"Security scan: {found} findings, {counts['passed']} checks passed")
 
     def _on_security_item_action(self, item):
         action_key = item.data(Qt.ItemDataRole.UserRole)
+        finding_data = item.data(Qt.ItemDataRole.UserRole + 1)
         if isinstance(action_key, str) and action_key.startswith("account:"):
             self.show_account_management(action_key.partition(":")[2])
             return
         if not action_key:
-            QMessageBox.information(self, "No Action", "No quick action is available for this item.")
+            if finding_data:
+                from src.core.security_findings import Finding, describe
+                QMessageBox.information(self, "Finding details", describe(Finding(**finding_data)))
+            else:
+                QMessageBox.information(self, "No Action", "No quick action is available for this item.")
             return
 
         if action_key == "tamper_protected":
@@ -1429,8 +1438,14 @@ class GhostyTool(QMainWindow):
                                 "Please restart GhostyTools as Administrator.")
             return
 
-        reply = QMessageBox.question(self, "Confirm Action",
-                                     f"Do you want to:\n\n{label}?",
+        details = ""
+        if finding_data:
+            from src.core.security_findings import Finding, describe
+            details = describe(Finding(**finding_data)) + "\n\n"
+        reply = QMessageBox.question(self, "Review recommendation",
+                                     f"{details}Do you want to:\n\n{label}?\n\n"
+                                     "On Windows, Ghosty Tools shows a full preview, creates a recovery snapshot "
+                                     "and verifies the result before reporting success.",
                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply != QMessageBox.StandardButton.Yes:
             return
@@ -4760,60 +4775,52 @@ rm -- "$0"
                 f"{mem.used // (1024**3)} GB of {mem.total // (1024**3)} GB in use",
             )
             
-            # Multi-factor health score
-            score = 100
-            warnings = []
-
-            # CPU impact (high sustained CPU = -5 to -15)
-            if cpu > 90: score -= 15; warnings.append(f"CPU critical: {int(cpu)}%")
-            elif cpu > 70: score -= 8; warnings.append(f"CPU elevated: {int(cpu)}%")
-            elif cpu > 50: score -= 3
-
-            # RAM impact (-5 to -20)
-            if ram > 90: score -= 20; warnings.append(f"RAM critical: {int(ram)}%")
-            elif ram > 80: score -= 12; warnings.append(f"High RAM: {int(ram)}%")
-            elif ram > 65: score -= 5
-
-            # Disk space impact (-10)
+            # Transparent, category-based health score (see src/core/health_score.py)
+            from src.core.health_score import HealthScorer, explanation
+            if not hasattr(self, "_health_scorer"):
+                self._health_scorer = HealthScorer()
+            disk_percent = None
             try:
-                disk = psutil.disk_usage(os.path.abspath(os.sep))
-                if disk.percent > 90: score -= 10; warnings.append("Disk nearly full")
-                elif disk.percent > 80: score -= 5
-            except Exception: pass
-
-            # Pending reboot (-5)
+                disk_percent = psutil.disk_usage(os.path.abspath(os.sep)).percent
+            except Exception:
+                pass
+            reboot_pending = None
             if sys.platform == 'win32' and winreg:
+                reboot_pending = False
                 try:
                     k = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager")
-                    if winreg.QueryValueEx(k, "PendingFileRenameOperations")[0]:
-                        score -= 5; warnings.append("Reboot pending")
+                    try:
+                        reboot_pending = bool(winreg.QueryValueEx(k, "PendingFileRenameOperations")[0])
+                    except OSError:
+                        reboot_pending = False
                     winreg.CloseKey(k)
-                except Exception: pass
-            elif sys.platform != 'win32' and os.path.exists('/var/run/reboot-required'):
-                score -= 5; warnings.append("Reboot pending")
-
-            # Update available (-3)
-            if self._latest_update_info and self._latest_update_info.get("available"):
-                score -= 3; warnings.append("App update available")
-
-            score = max(0, min(100, score))
+                except Exception:
+                    reboot_pending = None
+            elif sys.platform != 'win32':
+                reboot_pending = os.path.exists('/var/run/reboot-required')
+            app_update = bool(self._latest_update_info and self._latest_update_info.get("available"))
+            findings = getattr(self, "_session_last_security_findings", None)
+            result = self._health_scorer.calculate(cpu=cpu, ram=ram, disk_percent=disk_percent,
+                                                   reboot_pending=reboot_pending, app_update=app_update,
+                                                   security_findings=findings)
+            self._last_health_result = result
+            score = result["score"] if result["score"] is not None else 0
+            status, color = result["status"], result["color"]
             self.dashboard.health_circle.value = score
-
-            if score >= 90: status = "Excellent"; color = "#78e6c4"
-            elif score >= 75: status = "Good"; color = "#93b8f5"
-            elif score >= 55: status = "Fair"; color = "#FBAB7E"
-            else: status = "Poor"; color = "#f44747"
-
             self.dashboard.health_circle.status = status
             self.dashboard.health_circle._color = __import__('PyQt6.QtGui', fromlist=['QColor']).QColor(color)
+            self.dashboard.health_circle.setToolTip(explanation(result))
 
-            if warnings:
-                self.dashboard.health_warning.setText(warnings[0])
+            if result["headline"]:
+                self.dashboard.health_warning.setText(result["headline"])
                 self.dashboard.health_warning.setStyleSheet(f"color: {color}; font-size: 13px;")
-            else:
-                self.dashboard.health_warning.setText("CPU, memory and storage look good.")
+            elif result["excluded"]:
+                self.dashboard.health_warning.setText("No problems found. Not yet assessed: " + ", ".join(result["excluded"]))
                 self.dashboard.health_warning.setStyleSheet("color: #78e6c4; font-size: 12px;")
-            
+            else:
+                self.dashboard.health_warning.setText("No problems found in any category.")
+                self.dashboard.health_warning.setStyleSheet("color: #78e6c4; font-size: 12px;")
+
             # Update storage (every 5th call to save resources)
             if not hasattr(self, "_storage_update_count"): self._storage_update_count = 0
             self._storage_update_count += 1
@@ -5010,6 +5017,20 @@ rm -- "$0"
             self.maint_worker.output.connect(self.log_to_terminal)
             self.maint_worker.finished.connect(lambda s, m: self.log_signal.emit((m if m else "Conversion process finished.") + "\nRESTART AND CHANGE BIOS TO UEFI!", "success" if s else "error"))
             self.maint_worker.start()
+
+    def show_health_score_details(self):
+        from src.core.health_score import explanation
+        result = getattr(self, "_last_health_result", None)
+        if result is None:
+            QMessageBox.information(self, "System Health Score", "The health score has not been calculated yet.")
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("System Health Score")
+        box.setText(f"Score: {result['score'] if result['score'] is not None else 'Not available'} ({result['status']})")
+        box.setInformativeText("Each category starts at 100 and loses fixed points per distinct problem. "
+                               "Optimisations do not raise the score; only measured system state does.")
+        box.setDetailedText(explanation(result))
+        box.exec()
 
     def run_system_maintenance(self):
         self.log_signal.emit("Starting Full System Maintenance (8 phases)...", "info")

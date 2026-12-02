@@ -296,6 +296,12 @@ class DashboardPage(QWidget):
         self.health_warning.setWordWrap(True)
         self.health_warning.setMaximumWidth(250)
         health.addWidget(self.health_warning)
+        self.health_details_btn = QPushButton("How is this scored?")
+        self.health_details_btn.setObjectName("LinkButton")
+        self.health_details_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.health_details_btn.setFlat(True)
+        self.health_details_btn.setMaximumWidth(250)
+        health.addWidget(self.health_details_btn)
         hero_layout.addLayout(health)
         self.layout.addWidget(hero)
 
