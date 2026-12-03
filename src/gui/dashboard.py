@@ -3,10 +3,12 @@
 from collections import deque
 
 from PyQt6.QtCore import Qt, QRectF, QPointF, QSize
-from PyQt6.QtGui import QPainter, QColor, QPen, QFont, QPainterPath, QPixmap, QPaintEvent, QResizeEvent
+from PyQt6.QtGui import (
+    QPainter, QColor, QPen, QFont, QPainterPath, QPixmap, QPaintEvent, QResizeEvent, QLinearGradient,
+)
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
-    QGridLayout, QProgressBar, QSizePolicy, QStackedWidget, QLayout, QTextBrowser,
+    QGridLayout, QProgressBar, QSizePolicy, QStackedWidget, QLayout, QTextBrowser, QAbstractButton,
 )
 
 from src.gui.icons import tool_icon
@@ -131,6 +133,69 @@ class CircularProgressBar(QWidget):
             painter.drawRoundedRect(QRectF(index * 10.5, 96, 7, 5), 1.5, 1.5)
 
 
+def _status_for(value):
+    """Plain-language load status shared by every live card."""
+    if value is None:
+        return "No reading", "#7d8790"
+    if value < 70:
+        return "Optimal", "#3ddc97"
+    if value < 90:
+        return "Busy", "#f5b85a"
+    return "High load", "#f2626b"
+
+
+class RingGauge(QWidget):
+    """A circular realtime gauge: a calm track plus a value arc and centred readout."""
+
+    def __init__(self, color="#78e6c4", caption="load", parent=None):
+        super().__init__(parent)
+        self._value = None
+        self.caption = caption
+        self.color = QColor(color)
+        self.track = QColor("#2a3138")
+        self.text_color = QColor("#e9edf4")
+        self.setFixedSize(92, 92)
+        self.setAccessibleName(f"{caption} gauge")
+
+    @property
+    def value(self):
+        return self._value
+
+    def set_value(self, value):
+        self._value = None if value is None else max(0, min(100, float(value)))
+        self.setAccessibleDescription("No reading" if self._value is None else f"{self._value:.0f} percent")
+        self.update()
+
+    def set_colors(self, color, track, text):
+        self.color, self.track, self.text_color = QColor(color), QColor(track), QColor(text)
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent | None = None) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(7, 7, -7, -7)
+        start, span = 225 * 16, -270 * 16
+        pen = QPen(self.track, 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawArc(rect, start, span)
+        if self._value:
+            glow = QColor(self.color)
+            glow.setAlpha(55)
+            painter.setPen(QPen(glow, 12, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(rect, start, int(span * self._value / 100))
+            painter.setPen(QPen(self.color, 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(rect, start, int(span * self._value / 100))
+        painter.setPen(self.text_color)
+        painter.setFont(QFont(self.font().family(), 17, QFont.Weight.DemiBold))
+        text = "—" if self._value is None else f"{self._value:.0f}%"
+        painter.drawText(QRectF(0, 22, self.width(), 34), Qt.AlignmentFlag.AlignCenter, text)
+        muted = QColor(self.text_color)
+        muted.setAlpha(140)
+        painter.setPen(muted)
+        painter.setFont(QFont(self.font().family(), 8))
+        painter.drawText(QRectF(0, 54, self.width(), 16), Qt.AlignmentFlag.AlignCenter, self.caption)
+
+
 class Sparkline(QWidget):
     def __init__(self, color, parent=None):
         super().__init__(parent)
@@ -141,6 +206,10 @@ class Sparkline(QWidget):
 
     def add_sample(self, value):
         self.samples.append(max(0, min(100, value)))
+        self.update()
+
+    def set_color(self, color):
+        self.color = QColor(color)
         self.update()
 
     def paintEvent(self, event: QPaintEvent | None = None) -> None:
@@ -168,11 +237,84 @@ class Sparkline(QWidget):
         fill.lineTo(QPointF(bounds.bottomRight()))
         fill.lineTo(QPointF(bounds.bottomLeft()))
         fill.closeSubpath()
-        shade = QColor(self.color)
-        shade.setAlpha(20)
-        painter.fillPath(fill, shade)
+        gradient = QLinearGradient(0, bounds.top(), 0, bounds.bottom())
+        top = QColor(self.color)
+        top.setAlpha(70)
+        bottom = QColor(self.color)
+        bottom.setAlpha(0)
+        gradient.setColorAt(0, top)
+        gradient.setColorAt(1, bottom)
+        painter.fillPath(fill, gradient)
         painter.setPen(QPen(self.color, 1.7))
         painter.drawPath(line)
+
+
+class DualGraph(QWidget):
+    """Two auto-scaled realtime series on one symmetric chart (e.g. download / upload)."""
+
+    def __init__(self, first="#c5adf3", second="#78e6c4", parent=None):
+        super().__init__(parent)
+        self.first = deque(maxlen=40)
+        self.second = deque(maxlen=40)
+        self.colors = [QColor(first), QColor(second)]
+        self.setMinimumHeight(70)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def add_sample(self, first, second):
+        self.first.append(max(0.0, float(first)))
+        self.second.append(max(0.0, float(second)))
+        self.update()
+
+    def set_colors(self, first, second):
+        self.colors = [QColor(first), QColor(second)]
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent | None = None) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        bounds = QRectF(self.rect()).adjusted(1, 4, -1, -2)
+        grid = QColor(self.colors[0])
+        grid.setAlpha(22)
+        painter.setPen(QPen(grid, 1, Qt.PenStyle.DashLine))
+        for step in range(1, 4):
+            y = bounds.top() + bounds.height() * step / 4
+            painter.drawLine(QPointF(bounds.left(), y), QPointF(bounds.right(), y))
+        peak = max([1.0, *self.first, *self.second]) * 1.15
+        for series, color in ((self.first, self.colors[0]), (self.second, self.colors[1])):
+            if len(series) < 2:
+                continue
+            points = [
+                QPointF(bounds.left() + i * bounds.width() / (series.maxlen - 1)
+                        + (series.maxlen - len(series)) * bounds.width() / (series.maxlen - 1),
+                        bounds.bottom() - value * bounds.height() / peak)
+                for i, value in enumerate(series)
+            ]
+            line = QPainterPath(points[0])
+            for point in points[1:]:
+                line.lineTo(point)
+            fill = QPainterPath(line)
+            fill.lineTo(QPointF(points[-1].x(), bounds.bottom()))
+            fill.lineTo(QPointF(points[0].x(), bounds.bottom()))
+            fill.closeSubpath()
+            gradient = QLinearGradient(0, bounds.top(), 0, bounds.bottom())
+            top = QColor(color)
+            top.setAlpha(85)
+            bottom = QColor(color)
+            bottom.setAlpha(0)
+            gradient.setColorAt(0, top)
+            gradient.setColorAt(1, bottom)
+            painter.fillPath(fill, gradient)
+            painter.setPen(QPen(color, 1.8))
+            painter.drawPath(line)
+
+
+def format_rate(bytes_per_second):
+    value = max(0.0, float(bytes_per_second))
+    for unit in ("B/s", "KB/s", "MB/s", "GB/s"):
+        if value < 1024 or unit == "GB/s":
+            return f"{value:.0f} {unit}" if unit == "B/s" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB/s"
 
 
 class PageHeader(QWidget):
@@ -205,36 +347,92 @@ class DashboardCard(QFrame):
             self.layout.addWidget(self.title_label)
 
 
+class StatusLine(QWidget):
+    """A coloured dot followed by a short status, like "● Optimal"."""
+
+    def __init__(self, text="No reading", color="#7d8790", parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(7)
+        self.dot = QLabel()
+        self.dot.setFixedSize(8, 8)
+        layout.addWidget(self.dot)
+        self.label = QLabel()
+        self.label.setObjectName("StatusText")
+        layout.addWidget(self.label)
+        layout.addStretch()
+        self.set_status(text, color)
+
+    def set_status(self, text, color):
+        self.label.setText(text)
+        self.dot.setStyleSheet(f"background: {color}; border-radius: 4px;")
+
+
 class MonitorCard(DashboardCard):
+    """Realtime resource card: title, status, ring gauge, history graph and utilisation bar."""
+
     def __init__(self, title, color="#78e6c4", parent=None):
-        super().__init__(title, parent)
+        super().__init__("", parent)
         self.setObjectName("MonitorCard")
-        self.layout.setContentsMargins(18, 14, 18, 14)
-        self.layout.setSpacing(8)
-        self.value_label = QLabel("—")
-        self.value_label.setObjectName("MetricValue")
-        self.layout.addWidget(self.value_label)
+        self.layout.setContentsMargins(18, 16, 18, 14)
+        self.layout.setSpacing(6)
+        self.setMinimumWidth(200)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        text = QVBoxLayout()
+        text.setSpacing(4)
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("CardTitle")
+        text.addWidget(self.title_label)
         self.details_label = QLabel("Waiting for a reading")
         self.details_label.setObjectName("MutedText")
         self.details_label.setWordWrap(True)
-        self.layout.addWidget(self.details_label)
+        text.addWidget(self.details_label)
+        self.status_line = StatusLine()
+        text.addWidget(self.status_line)
+        text.addStretch()
+        top.addLayout(text, 1)
+        self.gauge = RingGauge(color, "load")
+        top.addWidget(self.gauge, 0, Qt.AlignmentFlag.AlignTop)
+        self.layout.addLayout(top)
+        self.layout.setAlignment(Qt.AlignmentFlag(0))
         self.sparkline = Sparkline(color)
-        self.layout.addWidget(self.sparkline)
+        self.sparkline.setMinimumHeight(34)
+        self.sparkline.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.layout.addWidget(self.sparkline, 1)
+        util_row = QHBoxLayout()
+        util_caption = QLabel("Utilization")
+        util_caption.setObjectName("MutedText")
+        util_row.addWidget(util_caption)
+        util_row.addStretch()
+        self.value_label = QLabel("—")
+        self.value_label.setObjectName("StatusText")
+        util_row.addWidget(self.value_label)
+        self.layout.addLayout(util_row)
         self.bar = QProgressBar()
         self.bar.setRange(0, 100)
-        self.bar.setFixedHeight(3)
+        self.bar.setFixedHeight(4)
         self.bar.setTextVisible(False)
-        self.bar.setStyleSheet(
-            f"QProgressBar {{ background: transparent; border: none; }}"
-            f"QProgressBar::chunk {{ background: {color}; }}"
-        )
         self.layout.addWidget(self.bar)
+        self.set_color(color)
+
+    def set_color(self, color, track="#2a3138", text="#e9edf4"):
+        self._color = color
+        self.sparkline.set_color(color)
+        self.gauge.set_colors(color, track, text)
+        self.bar.setStyleSheet(
+            f"QProgressBar {{ background: {track}; border: none; border-radius: 2px; }}"
+            f"QProgressBar::chunk {{ background: {color}; border-radius: 2px; }}"
+        )
 
     def set_reading(self, value, details=None):
         value = max(0, min(100, int(value)))
         self.value_label.setText(f"{value}%")
         self.bar.setValue(value)
+        self.gauge.set_value(value)
         self.sparkline.add_sample(value)
+        self.status_line.set_status(*_status_for(value))
         if details is not None:
             self.details_label.setText(details)
 
@@ -242,8 +440,67 @@ class MonitorCard(DashboardCard):
         self.value_label.setText("—")
         self.details_label.setText(details)
         self.bar.setValue(0)
+        self.gauge.set_value(None)
+        self.status_line.set_status(*_status_for(None))
         self.sparkline.samples.clear()
         self.sparkline.update()
+
+
+class NetworkCard(DashboardCard):
+    """Live download / upload throughput with a symmetric dual graph."""
+
+    def __init__(self, parent=None):
+        super().__init__("", parent)
+        self.setObjectName("MonitorCard")
+        self.layout.setContentsMargins(18, 16, 18, 14)
+        self.layout.setSpacing(6)
+        self.setMinimumWidth(200)
+        top = QHBoxLayout()
+        title_col = QVBoxLayout()
+        title_col.setSpacing(4)
+        self.title_label = QLabel("Network")
+        self.title_label.setObjectName("CardTitle")
+        title_col.addWidget(self.title_label)
+        self.details_label = QLabel("Live throughput, all adapters")
+        self.details_label.setObjectName("MutedText")
+        self.details_label.setWordWrap(True)
+        title_col.addWidget(self.details_label)
+        self.status_line = StatusLine("Checking…")
+        title_col.addWidget(self.status_line)
+        top.addLayout(title_col, 1)
+        rates = QVBoxLayout()
+        rates.setSpacing(4)
+        self.down_label = QLabel("↓ —")
+        self.down_label.setObjectName("StatusText")
+        self.down_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.up_label = QLabel("↑ —")
+        self.up_label.setObjectName("StatusText")
+        self.up_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        rates.addWidget(self.down_label)
+        rates.addWidget(self.up_label)
+        rates.addStretch()
+        top.addLayout(rates)
+        self.layout.addLayout(top)
+        self.layout.setAlignment(Qt.AlignmentFlag(0))
+        self.graph = DualGraph()
+        self.layout.addWidget(self.graph, 1)
+        legend = QLabel("Download  ·  Upload  ·  last 80 seconds")
+        legend.setObjectName("MutedText")
+        self.legend = legend
+        self.layout.addWidget(legend)
+        self.set_colors("#c5adf3", "#78e6c4")
+
+    def set_colors(self, down, up):
+        self._colors = (down, up)
+        self.graph.set_colors(down, up)
+        self.down_label.setStyleSheet(f"color: {down};")
+        self.up_label.setStyleSheet(f"color: {up};")
+
+    def set_rates(self, down_bps, up_bps, connected=True):
+        self.graph.add_sample(down_bps, up_bps)
+        self.down_label.setText(f"↓ {format_rate(down_bps)}")
+        self.up_label.setText(f"↑ {format_rate(up_bps)}")
+        self.status_line.set_status(*(("Connected", "#3ddc97") if connected else ("Offline", "#f2626b")))
 
 
 class DashboardPage(QWidget):
@@ -251,59 +508,95 @@ class DashboardPage(QWidget):
         super().__init__(parent)
         self.layout = QVBoxLayout(self)
         self.layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
-        self.layout.setContentsMargins(28, 26, 28, 26)
-        self.layout.setSpacing(20)
+        self.layout.setContentsMargins(24, 22, 24, 24)
+        self.layout.setSpacing(14)
+        self._show_mascot = True
 
         hero = QFrame()
         hero.setObjectName("DashboardHero")
-        hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(26, 22, 26, 22)
-        hero_layout.setSpacing(22)
+        self.hero = hero
+        hero.setMinimumWidth(200)
+        hero_layout = QVBoxLayout(hero)
+        hero_layout.setContentsMargins(24, 20, 24, 20)
+        hero_layout.setSpacing(8)
+        top = QHBoxLayout()
         intro = QVBoxLayout()
-        intro.setSpacing(8)
-        eyebrow = QLabel("GHOSTY TOOLS  /  CONTROL ROOM")
+        intro.setSpacing(6)
+        eyebrow = QLabel("GHOSTY  /  CONTROL ROOM")
         eyebrow.setObjectName("HeroEyebrow")
+        eyebrow.setWordWrap(True)
+        self.eyebrow = eyebrow
         intro.addWidget(eyebrow)
+        self.welcome_label = QLabel("Welcome back")
+        self.welcome_label.setObjectName("MutedText")
+        intro.addWidget(self.welcome_label)
         self.title_label = QLabel("Your machine.\nYour command.")
         self.title_label.setObjectName("HeroTitle")
+        self.title_label.setStyleSheet("font-size: 26px;")
         intro.addWidget(self.title_label)
         self.os_label = QLabel("Reading your system…")
         self.os_label.setObjectName("MutedText")
         self.os_label.setWordWrap(True)
         intro.addWidget(self.os_label)
-        hero_layout.addLayout(intro, 1)
+        top.addLayout(intro, 1)
         self.mascot_label = QLabel()
         self.mascot_label.setAccessibleName("Ghosty mascot")
-        self.mascot_label.setFixedSize(190, 145)
+        self.mascot_label.setFixedSize(120, 110)
         self.mascot_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         mascot = QPixmap(get_resource_path("images/ghostmascot.png"))
         if not mascot.isNull():
             self.mascot_label.setPixmap(mascot.scaled(
-                190, 145, Qt.AspectRatioMode.KeepAspectRatio,
+                120, 110, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             ))
         self.mascot_label.hide()
-        hero_layout.addWidget(self.mascot_label)
-        health = QVBoxLayout()
-        health.setSpacing(6)
+        top.addWidget(self.mascot_label, 0, Qt.AlignmentFlag.AlignTop)
+        hero_layout.addLayout(top)
+        hero_layout.addStretch()
         health_title = QLabel("SYSTEM PULSE")
         health_title.setObjectName("SectionTitle")
-        health.addWidget(health_title)
+        hero_layout.addWidget(health_title)
         self.health_circle = CircularProgressBar()
-        health.addWidget(self.health_circle)
+        hero_layout.addWidget(self.health_circle)
         self.health_warning = QLabel("Checking CPU, memory and storage…")
         self.health_warning.setObjectName("MutedText")
         self.health_warning.setWordWrap(True)
-        self.health_warning.setMaximumWidth(250)
-        health.addWidget(self.health_warning)
+        hero_layout.addWidget(self.health_warning)
         self.health_details_btn = QPushButton("How is this scored?")
         self.health_details_btn.setObjectName("LinkButton")
         self.health_details_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.health_details_btn.setFlat(True)
-        self.health_details_btn.setMaximumWidth(250)
-        health.addWidget(self.health_details_btn)
-        hero_layout.addLayout(health)
-        self.layout.addWidget(hero)
+        self.health_details_btn.setMaximumWidth(220)
+        hero_layout.addWidget(self.health_details_btn)
+
+        self.cpu_card = MonitorCard("Processor", "#78e6c4")
+        self.mem_card = MonitorCard("Memory", "#93b8f5")
+        self.gpu_card = MonitorCard("Graphics", "#c5adf3")
+        self.gpu_card.details_label.setText("Reading GPU load from the display driver…")
+        self.net_card = NetworkCard()
+
+        self.actions_card = DashboardCard("Make your next move")
+        actions_hint = QLabel("Not sure where to start? Run a security scan first, then a quick tune-up. "
+                              "Every change is recorded in the Recovery Centre so it can be undone.")
+        actions_hint.setObjectName("MutedText")
+        actions_hint.setWordWrap(True)
+        self.actions_hint = actions_hint
+        self.actions_card.layout.addWidget(actions_hint)
+        self.scan_btn = QPushButton("Run security scan")
+        self.scan_btn.setObjectName("PrimaryBtn")
+        self.scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tune_btn = QPushButton("Quick tune-up")
+        self.tune_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        primary_actions = QHBoxLayout()
+        primary_actions.setSpacing(8)
+        primary_actions.addWidget(self.scan_btn, 1)
+        primary_actions.addWidget(self.tune_btn, 1)
+        self.actions_card.layout.addLayout(primary_actions)
+        self.storage_card = DashboardCard("Storage / space to breathe")
+        self.storage_grid = QVBoxLayout()
+        self.storage_grid.setSpacing(6)
+        self.storage_card.layout.addLayout(self.storage_grid)
+        self.alerts_card = DashboardCard("System signals")
+        self.activity_card = DashboardCard("Recent activity")
 
         self.system_card = DashboardCard("Your system / hardware & operating system")
         overview_actions = QHBoxLayout()
@@ -330,59 +623,148 @@ class DashboardPage(QWidget):
             lambda expanded: self.system_details_toggle.setText("Hide details" if expanded else "System details")
         )
         self.system_card.layout.addWidget(self.system_details)
-        self.layout.addWidget(self.system_card)
 
         telemetry_heading = QHBoxLayout()
         label = QLabel("LIVE TELEMETRY")
         label.setObjectName("SectionTitle")
         telemetry_heading.addWidget(label)
         telemetry_heading.addStretch()
-        note = QLabel("Recent samples · refreshes every 2 seconds")
+        note = QLabel("Realtime readouts · refresh every 2 seconds")
         note.setObjectName("MutedText")
         telemetry_heading.addWidget(note)
         self.layout.addLayout(telemetry_heading)
-        monitors = QHBoxLayout()
-        monitors.setSpacing(12)
-        self.cpu_card = MonitorCard("Processor", "#78e6c4")
-        self.mem_card = MonitorCard("Memory", "#93b8f5")
-        self.gpu_card = MonitorCard("Graphics", "#c5adf3")
-        self.gpu_card.details_label.setText("Reading GPU load from the display driver…")
-        for card in (self.cpu_card, self.mem_card, self.gpu_card):
-            monitors.addWidget(card, 1)
-        self.layout.addLayout(monitors)
 
-        lower = QGridLayout()
-        lower.setSpacing(14)
-        lower.setColumnStretch(0, 3)
-        lower.setColumnStretch(1, 2)
-        self.actions_card = DashboardCard("Make your next move")
-        self.scan_btn = QPushButton("Run security scan")
-        self.scan_btn.setObjectName("PrimaryBtn")
-        self.scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.tune_btn = QPushButton("Quick tune-up")
-        self.tune_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        primary_actions = QHBoxLayout()
-        primary_actions.setSpacing(8)
-        primary_actions.addWidget(self.scan_btn, 1)
-        primary_actions.addWidget(self.tune_btn, 1)
-        self.actions_card.layout.addLayout(primary_actions)
-        self.storage_card = DashboardCard("Storage / space to breathe")
-        self.storage_grid = QVBoxLayout()
-        self.storage_grid.setSpacing(6)
-        self.storage_card.layout.addLayout(self.storage_grid)
-        self.alerts_card = DashboardCard("System signals")
-        self.activity_card = DashboardCard("Recent activity")
-        lower.addWidget(self.actions_card, 0, 0)
-        lower.addWidget(self.alerts_card, 0, 1)
-        lower.addWidget(self.storage_card, 1, 0)
-        lower.addWidget(self.activity_card, 1, 1)
-        self.layout.addLayout(lower)
+        self.grid = QGridLayout()
+        self.grid.setHorizontalSpacing(14)
+        self.grid.setVerticalSpacing(14)
+        self.layout.addLayout(self.grid)
         self.layout.addStretch()
+        self._columns = 0
+        self._reflow(3)
+
+    def _reflow(self, columns):
+        """Keep a symmetric grid: three equal columns, or two on a narrow window."""
+        if columns == self._columns:
+            return
+        self._columns = columns
+        cards = (self.hero, self.cpu_card, self.mem_card, self.gpu_card, self.net_card,
+                 self.actions_card, self.alerts_card, self.storage_card, self.activity_card, self.system_card)
+        for card in cards:
+            self.grid.removeWidget(card)
+        for column in range(3):
+            self.grid.setColumnStretch(column, 0)
+        if columns == 3:
+            placements = [
+                (self.hero, 0, 0, 2, 1), (self.cpu_card, 0, 1, 1, 1), (self.mem_card, 0, 2, 1, 1),
+                (self.gpu_card, 1, 1, 1, 1), (self.net_card, 1, 2, 1, 1),
+                (self.actions_card, 2, 0, 1, 2), (self.alerts_card, 2, 2, 1, 1),
+                (self.storage_card, 3, 0, 1, 2), (self.activity_card, 3, 2, 1, 1),
+                (self.system_card, 4, 0, 1, 3),
+            ]
+        else:
+            placements = [
+                (self.hero, 0, 0, 1, 2), (self.cpu_card, 1, 0, 1, 1), (self.mem_card, 1, 1, 1, 1),
+                (self.gpu_card, 2, 0, 1, 1), (self.net_card, 2, 1, 1, 1),
+                (self.actions_card, 3, 0, 1, 2), (self.alerts_card, 4, 0, 1, 1),
+                (self.activity_card, 4, 1, 1, 1), (self.storage_card, 5, 0, 1, 2),
+                (self.system_card, 6, 0, 1, 2),
+            ]
+        for widget, row, column, row_span, column_span in placements:
+            self.grid.addWidget(widget, row, column, row_span, column_span)
+        for column in range(columns):
+            self.grid.setColumnStretch(column, 1)
+
+    def apply_theme(self, colors, style):
+        """Recolour graphs and gauges so they follow the active theme and design style."""
+        track = QColor(colors["surface"]).lighter(150).name()
+        self.cpu_card.set_color(colors["primary"], track, colors["text"])
+        self.mem_card.set_color(colors["secondary"], track, colors["text"])
+        self.gpu_card.set_color(colors.get("tertiary", "#c5adf3"), track, colors["text"])
+        self.net_card.set_colors(colors.get("tertiary", "#c5adf3"), colors["primary"])
+        self.health_circle._color = QColor(colors["primary"])
+        self._show_mascot = bool(style.get("mascot", True))
+        self.eyebrow.setText("root@ghosty:~/control-room$" if style.get("mono_titles")
+                             else "GHOSTY  /  CONTROL ROOM")
+        self._update_mascot()
+
+    def _update_mascot(self):
+        pixmap = self.mascot_label.pixmap()
+        hero_width = self.hero.width() if self._columns == 2 else (self.width() - 76) / 3
+        self.mascot_label.setVisible(self._show_mascot and self.width() >= 860 and hero_width >= 390
+                                     and pixmap is not None and not pixmap.isNull())
 
     def resizeEvent(self, event: QResizeEvent | None = None) -> None:
         super().resizeEvent(event)
-        pixmap = self.mascot_label.pixmap()
-        self.mascot_label.setVisible(self.width() >= 860 and pixmap is not None and not pixmap.isNull())
+        self._reflow(3 if self.width() >= 900 else 2)
+        self._update_mascot()
+
+
+class ToggleSwitch(QAbstractButton):
+    """A small on/off switch, drawn to follow the theme accent."""
+
+    def __init__(self, accessible_name="", parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(40, 22)
+        self.setAccessibleName(accessible_name)
+        self.accent = QColor("#78e6c4")
+        self.track = QColor("#3a424b")
+        self.toggled.connect(lambda _: self.update())
+
+    def set_colors(self, accent, track):
+        self.accent, self.track = QColor(accent), QColor(track)
+        self.update()
+
+    def sizeHint(self):
+        return QSize(40, 22)
+
+    def paintEvent(self, event: QPaintEvent | None = None) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self.accent if self.isChecked() else self.track)
+        painter.drawRoundedRect(QRectF(0, 1, 40, 20), 10, 10)
+        painter.setBrush(QColor("#ffffff") if self.isChecked() else QColor("#c9d0d8"))
+        x = 21 if self.isChecked() else 3
+        painter.drawEllipse(QRectF(x, 4, 14, 14))
+        if self.hasFocus():
+            painter.setPen(QPen(self.accent, 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(0.5, 0.5, 39, 21), 10.5, 10.5)
+
+
+class GuideBanner(QFrame):
+    """Plain-language help for the page that is open. Shown while Guide mode is on."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("GuideBanner")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(24, 10, 18, 10)
+        layout.setSpacing(14)
+        self.icon_label = QLabel("?")
+        self.icon_label.setObjectName("GuideTitle")
+        self.icon_label.setFixedWidth(14)
+        layout.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignTop)
+        text = QVBoxLayout()
+        text.setSpacing(3)
+        self.title_label = QLabel()
+        self.title_label.setObjectName("GuideTitle")
+        text.addWidget(self.title_label)
+        self.body_label = QLabel()
+        self.body_label.setWordWrap(True)
+        self.body_label.setTextFormat(Qt.TextFormat.RichText)
+        text.addWidget(self.body_label)
+        layout.addLayout(text, 1)
+        self.hide_btn = QPushButton("Hide guides")
+        self.hide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.hide_btn.setToolTip("Turn Guide mode off. Switch it back on from the header or Settings.")
+        layout.addWidget(self.hide_btn, 0, Qt.AlignmentFlag.AlignTop)
+
+    def set_guide(self, title, body):
+        self.title_label.setText(title)
+        self.body_label.setText(body)
 
 
 class NotificationBanner(QFrame):

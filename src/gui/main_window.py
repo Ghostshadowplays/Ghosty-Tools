@@ -60,7 +60,9 @@ from src.core.update_manager import UpdateManager, UpdateWorker
 from src.core.diagnostics import Diagnostics
 from src.core.gpu_telemetry import GpuSampler, percentage
 from src.gui.dialogs import MasterPasswordDialog, HostsEditorDialog, AppearanceDialog, UpdateDialog, TidyDesktopDialog, GameCompatibilityDialog
-from src.gui.dashboard import DashboardPage, DashboardCard, PageHeader, NavButton, NotificationBanner, WorkspaceStack
+from src.gui.dashboard import (DashboardPage, DashboardCard, PageHeader, NavButton, NotificationBanner, WorkspaceStack,
+                               GuideBanner, ToggleSwitch, format_rate)
+from src.gui.guides import guide_for
 from src.gui.icons import tool_icon
 from src.core.release_notes import bundled_release_notes, notes_revision
 from src.core.update_handoff import launch_windows_update
@@ -189,6 +191,7 @@ class GhostyTool(QMainWindow):
         self._app_settings.setdefault("minimize_to_tray", False)
         self._app_settings.setdefault("shortcut_prompted", False)
         self._app_settings.setdefault("gaming_mode_active", False)
+        self._app_settings.setdefault("guide_mode", True)
 
         # Detect Linux package manager once at startup
         self.pkg_manager = self._detect_pkg_manager()
@@ -303,6 +306,14 @@ class GhostyTool(QMainWindow):
         self.setStyleSheet(self.theme_manager.get_stylesheet())
         colors = self.theme_manager.get_theme_colors()
         accent = colors["primary"]
+        style = self.theme_manager.style_settings()
+        if hasattr(self, "dashboard"):
+            self.dashboard.apply_theme(colors, style)
+        track = QColor(colors["surface"]).lighter(170).name()
+        for switch in (getattr(self, "guide_switch", None), getattr(self, "_s_guide_mode", None)):
+            if switch is not None:
+                switch.set_colors(accent, track)
+        self._sync_style_controls()
         for button in getattr(self, "nav_buttons", []):
             button.set_colors(colors["sidebar_accent"], colors["sidebar_muted"])
         if hasattr(self, "brand_mark"):
@@ -314,6 +325,66 @@ class GhostyTool(QMainWindow):
         if hasattr(self, 'appearance_dialog'):
             self.appearance_dialog.update_style()
             self.appearance_dialog.update_preset_buttons()
+
+    # ── Theme style and Guide mode ───────────────────────────────────────
+    def set_design_style(self, style_name):
+        """Switch between the Ghosty, Professional and Hacker styles (colours follow)."""
+        if style_name == self.theme_manager.style and self.theme_manager.current_theme == \
+                ThemeManager.STYLES.get(style_name, {}).get("palette"):
+            self._sync_style_controls()
+            return
+        if self.theme_manager.set_style(style_name):
+            self.apply_current_theme()
+            self.log_signal.emit(f"Theme style set to {ThemeManager.STYLES[style_name]['label']}", "info")
+
+    def _sync_style_controls(self):
+        style = self.theme_manager.style
+        combo = getattr(self, "style_combo", None)
+        if combo is not None:
+            blocked = combo.blockSignals(True)
+            combo.setCurrentIndex(max(0, list(ThemeManager.STYLES).index(style)))
+            combo.blockSignals(blocked)
+        for name, card in getattr(self, "_style_choices", {}).items():
+            card.setProperty("selected", name == style)
+            card.style().unpolish(card)
+            card.style().polish(card)
+
+    def set_guide_mode(self, enabled):
+        enabled = bool(enabled)
+        self._app_settings["guide_mode"] = enabled
+        self._save_json(self.settings_path, self._app_settings)
+        for switch in (getattr(self, "guide_switch", None), getattr(self, "_s_guide_mode", None)):
+            if switch is not None and switch.isChecked() != enabled:
+                blocked = switch.blockSignals(True)
+                switch.setChecked(enabled)
+                switch.blockSignals(blocked)
+        self._update_guide_banner()
+
+    def _update_guide_banner(self):
+        if not hasattr(self, "guide_banner"):
+            return
+        index = self.content_stack.currentIndex()
+        title = self.nav_buttons[index].text() if 0 <= index < len(self.nav_buttons) else "Dashboard"
+        self.guide_banner.set_guide(*guide_for(title))
+        self.guide_banner.setVisible(bool(self._app_settings.get("guide_mode", True)))
+
+    def show_page_guide(self):
+        """Turn Guide mode on and show the tips for the open page."""
+        self.set_guide_mode(True)
+
+    def _update_header_readouts(self, cpu, ram, down=None, up=None):
+        if not hasattr(self, "readout_cpu"):
+            return
+        self.readout_cpu.setText(f"CPU {cpu:>3.0f}%")
+        self.readout_ram.setText(f"RAM {ram:>3.0f}%")
+        if down is not None:
+            self.readout_net.setText(f"NET ↓{format_rate(down)} ↑{format_rate(up)}")
+        try:
+            seconds = int(datetime.now().timestamp() - psutil.boot_time())
+            days, rest = divmod(seconds, 86400)
+            self.readout_uptime.setText(f"UP {days}d {rest // 3600:02d}h {rest % 3600 // 60:02d}m")
+        except Exception:
+            pass
 
     def open_appearance_settings(self):
         if self.appearance_dialog.isVisible():
@@ -451,6 +522,41 @@ class GhostyTool(QMainWindow):
         self.tool_search.returnPressed.connect(self._open_first_search_result)
         self._filter_navigation("")
 
+        style_row = QHBoxLayout()
+        style_row.setContentsMargins(4, 0, 0, 0)
+        style_caption = QLabel("THEME")
+        style_caption.setObjectName("NavSection")
+        style_caption.setStyleSheet("padding: 0;")
+        style_row.addWidget(style_caption)
+        self.style_combo = QComboBox()
+        self.style_combo.setAccessibleName("Theme style")
+        self.style_combo.setToolTip("Ghosty is balanced, Professional is clean and business-friendly, Hacker is fun and techy.")
+        for name, info in ThemeManager.STYLES.items():
+            self.style_combo.addItem(info["label"], name)
+        self.style_combo.currentIndexChanged.connect(
+            lambda index: self.set_design_style(self.style_combo.itemData(index)))
+        style_row.addWidget(self.style_combo, 1)
+        self.sidebar_outer_layout.addLayout(style_row)
+
+        help_card = QFrame()
+        help_card.setObjectName("HelpCard")
+        help_layout = QVBoxLayout(help_card)
+        help_layout.setContentsMargins(12, 10, 12, 10)
+        help_layout.setSpacing(6)
+        help_title = QLabel("Need help?")
+        help_title.setObjectName("CardTitle")
+        help_layout.addWidget(help_title)
+        help_text = QLabel("Guides explain every page in plain language.")
+        help_text.setObjectName("MutedText")
+        help_text.setWordWrap(True)
+        help_layout.addWidget(help_text)
+        self.help_btn = QPushButton("Show page guide")
+        self.help_btn.setObjectName("PrimaryBtn")
+        self.help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.help_btn.clicked.connect(self.show_page_guide)
+        help_layout.addWidget(self.help_btn)
+        self.sidebar_outer_layout.addWidget(help_card)
+
         self.appearance_btn = QPushButton("Appearance")
         self.appearance_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.appearance_btn.clicked.connect(self.open_appearance_settings)
@@ -477,13 +583,44 @@ class GhostyTool(QMainWindow):
         self.header_frame.setFixedHeight(64)
         self.header_layout = QHBoxLayout(self.header_frame)
         self.header_layout.setContentsMargins(28, 0, 28, 0)
-        breadcrumb = QLabel("WORKSPACE  /")
+        title_stack = QVBoxLayout()
+        title_stack.setSpacing(1)
+        import socket as _socket
+        try:
+            machine = _socket.gethostname() or "This PC"
+        except Exception:
+            machine = "This PC"
+        breadcrumb = QLabel(machine.upper())
         breadcrumb.setObjectName("Breadcrumb")
-        self.header_layout.addWidget(breadcrumb)
+        breadcrumb.setToolTip("This computer's name")
+        title_stack.addWidget(breadcrumb)
         self.page_title = QLabel("Dashboard")
         self.page_title.setObjectName("WorkspaceTitle")
-        self.header_layout.addWidget(self.page_title)
+        title_stack.addWidget(self.page_title)
+        self.header_layout.addLayout(title_stack)
         self.header_layout.addStretch()
+        self.readout_cpu = QLabel("CPU   —")
+        self.readout_ram = QLabel("RAM   —")
+        self.readout_net = QLabel("NET —")
+        self.readout_uptime = QLabel("UP —")
+        for chip, tip in ((self.readout_cpu, "Processor load, live"), (self.readout_ram, "Memory in use, live"),
+                          (self.readout_net, "Network download and upload, live"),
+                          (self.readout_uptime, "Time since Windows last started")):
+            chip.setObjectName("ReadoutChip")
+            chip.setToolTip(tip)
+            chip.setFixedHeight(26)
+            self.header_layout.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.header_layout.addSpacing(10)
+        guide_caption = QLabel("Guide mode")
+        guide_caption.setObjectName("MutedText")
+        guide_caption.setToolTip("Turn on to see what each page does and how to use it.")
+        self.header_layout.addWidget(guide_caption)
+        self.guide_switch = ToggleSwitch("Guide mode")
+        self.guide_switch.setToolTip("Turn on to see what each page does and how to use it.")
+        self.guide_switch.setChecked(bool(self._app_settings.get("guide_mode", True)))
+        self.guide_switch.toggled.connect(self.set_guide_mode)
+        self.header_layout.addWidget(self.guide_switch)
+        self.header_layout.addSpacing(10)
         self.admin_label = QLabel()
         self.update_admin_status_ui()
         self.header_layout.addWidget(self.admin_label)
@@ -493,6 +630,9 @@ class GhostyTool(QMainWindow):
         self.elevate_btn.setVisible(not is_admin())
         self.header_layout.addWidget(self.elevate_btn)
         self.right_layout.addWidget(self.header_frame)
+        self.guide_banner = GuideBanner()
+        self.guide_banner.hide_btn.clicked.connect(lambda: self.set_guide_mode(False))
+        self.right_layout.addWidget(self.guide_banner)
 
         self.update_banner = NotificationBanner("Update available")
         self.update_banner.hide()
@@ -568,6 +708,7 @@ class GhostyTool(QMainWindow):
         from src.gui.tool_search import WorkspaceSearch
         self.workspace_search = WorkspaceSearch(self)
         self._filter_navigation(self.tool_search.text())
+        self._update_guide_banner()
 
     def _filter_navigation(self, text):
         query = text.strip().casefold()
@@ -742,6 +883,7 @@ class GhostyTool(QMainWindow):
         self.content_stack.setCurrentIndex(index)
         self.content_scroll.verticalScrollBar().setValue(0)
         self.page_title.setText(self.nav_buttons[index].text())
+        self._update_guide_banner()
         
         # Auto-trigger checks for certain pages
         if index == 7:  # Apps page
@@ -762,6 +904,12 @@ class GhostyTool(QMainWindow):
         os_info = get_os_info()
         os_text = f"{os_info.get('platform', 'Unknown')} {os_info.get('release', '')} · Build {os_info.get('version', '')}"
         self.dashboard.os_label.setText(os_text)
+        try:
+            import getpass
+            user = getpass.getuser()
+        except Exception:
+            user = ""
+        self.dashboard.welcome_label.setText(f"Welcome back, {user}" if user else "Welcome back")
 
         # Connect buttons
         self.dashboard.scan_btn.clicked.connect(self.run_security_scan)
@@ -1197,26 +1345,26 @@ class GhostyTool(QMainWindow):
         if sys.platform != 'win32':
             maint_btn.setText("Run Full Maintenance (APT)")
         maint_btn.setFixedHeight(45)
-        maint_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border-radius: 8px; } QPushButton:hover { background-color: #4b6de3; }")
+        maint_btn.setObjectName("PrimaryBtn")
         maint_btn.clicked.connect(self.run_system_maintenance)
         maint_grid.addWidget(maint_btn, 0, 0)
 
         dns_btn = QPushButton("Flush DNS Cache")
         dns_btn.setFixedHeight(45)
-        dns_btn.setStyleSheet("QPushButton { background-color: #1a1a1f; color: white; border: 1px solid #4158D0; border-radius: 8px; font-weight: bold; } QPushButton:hover { background-color: #25252b; }")
+        dns_btn.setObjectName("SecondaryBtn")
         dns_btn.clicked.connect(self.flush_dns)
         maint_grid.addWidget(dns_btn, 0, 1)
 
         cleanup_btn = QPushButton("Run Quick Cleanup")
         cleanup_btn.setFixedHeight(45)
-        cleanup_btn.setStyleSheet("QPushButton { background-color: #1a1a1f; color: white; border: 1px solid #4158D0; border-radius: 8px; font-weight: bold; } QPushButton:hover { background-color: #25252b; }")
+        cleanup_btn.setObjectName("SecondaryBtn")
         cleanup_btn.clicked.connect(self.run_disk_cleanup)
         maint_grid.addWidget(cleanup_btn, 1, 0)
 
         if sys.platform == 'win32':
             restore_btn = QPushButton("Create Restore Point")
             restore_btn.setFixedHeight(45)
-            restore_btn.setStyleSheet("QPushButton { background-color: #1a1a1f; color: white; border: 1px solid #4158D0; border-radius: 8px; font-weight: bold; } QPushButton:hover { background-color: #25252b; }")
+            restore_btn.setObjectName("SecondaryBtn")
             restore_btn.clicked.connect(self.create_restore_point)
             maint_grid.addWidget(restore_btn, 1, 1)
 
@@ -1239,7 +1387,7 @@ class GhostyTool(QMainWindow):
         
         install_update_btn = QPushButton("Install Updates")
         install_update_btn.setFixedSize(150, 35)
-        install_update_btn.setStyleSheet("background-color: #4158D0; color: white; border-radius: 5px; font-weight: bold;")
+        install_update_btn.setObjectName("PrimaryBtn")
         install_update_btn.clicked.connect(self.install_windows_updates)
         update_h_layout.addWidget(install_update_btn)
         
@@ -1308,7 +1456,7 @@ class GhostyTool(QMainWindow):
 
         scan_btn = QPushButton("Run Security Scan")
         scan_btn.setFixedHeight(45)
-        scan_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border-radius: 8px; } QPushButton:hover { background-color: #4b6de3; }")
+        scan_btn.setObjectName("PrimaryBtn")
         scan_btn.clicked.connect(self.run_security_scan)
         layout.addWidget(scan_btn)
 
@@ -1554,7 +1702,7 @@ class GhostyTool(QMainWindow):
         speed_card.layout.addWidget(self.speed_label)
         run_speed_btn = QPushButton("Run Speed Test")
         run_speed_btn.setFixedHeight(35)
-        run_speed_btn.setStyleSheet("background-color: #4158D0; color: white; border-radius: 5px; font-weight: bold;")
+        run_speed_btn.setObjectName("PrimaryBtn")
         run_speed_btn.clicked.connect(self.run_speed_test)
         speed_card.layout.addWidget(run_speed_btn)
         # History label
@@ -1743,7 +1891,7 @@ class GhostyTool(QMainWindow):
         
         run_audit_btn = QPushButton("Run Privacy Audit")
         run_audit_btn.setFixedHeight(40)
-        run_audit_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border-radius: 6px; } QPushButton:hover { background-color: #4b6de3; }")
+        run_audit_btn.setObjectName("PrimaryBtn")
         run_audit_btn.clicked.connect(self.run_privacy_audit)
         audit_card.layout.addWidget(run_audit_btn)
         layout.addWidget(audit_card)
@@ -1756,7 +1904,7 @@ class GhostyTool(QMainWindow):
         
         clean_btn = QPushButton("Clean Selected Browser Data")
         clean_btn.setFixedHeight(40)
-        clean_btn.setStyleSheet("QPushButton { background-color: #1a1a1f; color: white; border: 1px solid #4158D0; border-radius: 6px; font-weight: bold; } QPushButton:hover { background-color: #25252b; }")
+        clean_btn.setObjectName("SecondaryBtn")
         clean_btn.clicked.connect(self.clean_browser_data)
         browser_card.layout.addWidget(clean_btn)
         layout.addWidget(browser_card)
@@ -1879,12 +2027,12 @@ class GhostyTool(QMainWindow):
         btn_layout = QHBoxLayout()
         self.debloat_scan_btn = QPushButton("Scan System for Bloatware")
         self.debloat_scan_btn.setMinimumHeight(45)
-        self.debloat_scan_btn.setStyleSheet("QPushButton { background-color: #1a1a1f; color: white; font-weight: bold; border: 1px solid #4158D0; border-radius: 8px; } QPushButton:hover { background-color: #25252b; }")
+        self.debloat_scan_btn.setObjectName("SecondaryBtn")
         self.debloat_scan_btn.clicked.connect(self.scan_bloatware)
         
         self.debloat_remove_btn = QPushButton("Remove Selected Items")
         self.debloat_remove_btn.setMinimumHeight(45)
-        self.debloat_remove_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border: none; border-radius: 8px; } QPushButton:hover { background-color: #4b6de3; }")
+        self.debloat_remove_btn.setObjectName("PrimaryBtn")
         self.debloat_remove_btn.clicked.connect(self.remove_bloatware)
         
         btn_layout.addWidget(self.debloat_scan_btn)
@@ -2050,12 +2198,12 @@ class GhostyTool(QMainWindow):
         btn_layout = QHBoxLayout()
         check_btn = QPushButton("Refresh Status")
         check_btn.setMinimumHeight(45)
-        check_btn.setStyleSheet("QPushButton { background-color: #1a1a1f; color: white; font-weight: bold; border: 1px solid #4158D0; border-radius: 8px; } QPushButton:hover { background-color: #25252b; }")
+        check_btn.setObjectName("SecondaryBtn")
         check_btn.clicked.connect(lambda: self.check_tools_status(force=True))
         
         install_btn = QPushButton("Install Selected")
         install_btn.setMinimumHeight(45)
-        install_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border: none; border-radius: 8px; } QPushButton:hover { background-color: #4b6de3; }")
+        install_btn.setObjectName("PrimaryBtn")
         install_btn.clicked.connect(self.install_tools)
         
         uninstall_btn = QPushButton("Uninstall")
@@ -2065,7 +2213,7 @@ class GhostyTool(QMainWindow):
         
         update_all_btn = QPushButton("Update All")
         update_all_btn.setMinimumHeight(45)
-        update_all_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border: none; border-radius: 8px; } QPushButton:hover { background-color: #4b6de3; }")
+        update_all_btn.setObjectName("PrimaryBtn")
         update_all_btn.clicked.connect(self.update_all_apps)
         
         btn_layout.addWidget(check_btn)
@@ -2114,7 +2262,7 @@ class GhostyTool(QMainWindow):
         btn_layout = QHBoxLayout()
         scan_btn = QPushButton("Scan for Junk")
         scan_btn.setMinimumHeight(45)
-        scan_btn.setStyleSheet("QPushButton { background-color: #1a1a1f; color: white; font-weight: bold; border: 1px solid #4158D0; border-radius: 8px; } QPushButton:hover { background-color: #25252b; }")
+        scan_btn.setObjectName("SecondaryBtn")
         scan_btn.clicked.connect(self.scan_cleanup_items)
         
         cleanup_btn = QPushButton("Remove Selected Items")
@@ -2904,7 +3052,7 @@ class GhostyTool(QMainWindow):
         
         gen_btn = QPushButton("Generate Secure Password")
         gen_btn.setFixedHeight(45)
-        gen_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border-radius: 8px; } QPushButton:hover { background-color: #4b6de3; }")
+        gen_btn.setObjectName("PrimaryBtn")
         gen_btn.clicked.connect(self.generate_password)
         gen_card_layout.addWidget(gen_btn)
         
@@ -2946,7 +3094,7 @@ class GhostyTool(QMainWindow):
         login_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         unlock_btn = QPushButton("Unlock Password Vault")
         unlock_btn.setFixedSize(280, 60)
-        unlock_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border-radius: 12px; font-size: 16px; } QPushButton:hover { background-color: #4b6de3; }")
+        unlock_btn.setObjectName("PrimaryBtn")
         unlock_btn.clicked.connect(self.unlock_vault)
         login_layout.addWidget(unlock_btn)
         self.vault_stack.addWidget(login_widget)
@@ -2972,7 +3120,7 @@ class GhostyTool(QMainWindow):
         
         save_btn = QPushButton("Save to Vault")
         save_btn.setFixedHeight(35)
-        save_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border-radius: 5px; } QPushButton:hover { background-color: #4b6de3; }")
+        save_btn.setObjectName("PrimaryBtn")
         save_btn.clicked.connect(self.save_vault_entry)
         v_form_layout.addRow(save_btn)
         form_card.layout.addLayout(v_form_layout)
@@ -3247,7 +3395,7 @@ class GhostyTool(QMainWindow):
 
         confirm_btn = QPushButton("Apply Selected Tweaks")
         confirm_btn.setMinimumHeight(45)
-        confirm_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border: none; border-radius: 8px; } QPushButton:hover { background-color: #4b6de3; }")
+        confirm_btn.setObjectName("PrimaryBtn")
         confirm_btn.clicked.connect(self.confirm_changes)
         layout.addWidget(confirm_btn)
         
@@ -3671,6 +3819,61 @@ class GhostyTool(QMainWindow):
 
         header = PageHeader("Settings", "App preferences and startup management")
         layout.addWidget(header)
+
+        # ── Theme style ────────────────────────────────────────────────
+        style_card = DashboardCard("THEME STYLE")
+        style_note = QLabel(
+            "Choose how Ghosty looks. Every style keeps the same tools, layout and Ghosty branding. "
+            "Picking a style also picks its colours; fine-tune colours any time under Appearance."
+        )
+        style_note.setObjectName("MutedText")
+        style_note.setWordWrap(True)
+        style_card.layout.addWidget(style_note)
+        choices = QHBoxLayout()
+        choices.setSpacing(12)
+        self._style_choices = {}
+        for name, info in ThemeManager.STYLES.items():
+            choice = QFrame()
+            choice.setObjectName("StyleChoice")
+            choice.setMinimumWidth(150)
+            choice_layout = QVBoxLayout(choice)
+            choice_layout.setContentsMargins(14, 12, 14, 12)
+            choice_layout.setSpacing(6)
+            palette = ThemeManager.DEFAULT_THEMES[info["palette"]]
+            swatches = QHBoxLayout()
+            swatches.setSpacing(4)
+            for key in ("background", "surface", "primary", "secondary"):
+                swatch = QFrame()
+                swatch.setFixedSize(22, 14)
+                swatch.setStyleSheet(f"background: {palette[key]}; border: 1px solid #55606b; border-radius: 3px;")
+                swatches.addWidget(swatch)
+            swatches.addStretch()
+            choice_layout.addLayout(swatches)
+            title = QLabel(info["label"])
+            title.setObjectName("CardTitle")
+            choice_layout.addWidget(title)
+            description = QLabel(info["description"])
+            description.setObjectName("MutedText")
+            description.setWordWrap(True)
+            choice_layout.addWidget(description, 1)
+            button = QPushButton(f"Use {info['label'].split(' (')[0]}")
+            button.setAccessibleName(f"Use the {info['label']} theme style")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _, style_name=name: self.set_design_style(style_name))
+            choice_layout.addWidget(button)
+            self._style_choices[name] = choice
+            choices.addWidget(choice, 1)
+        style_card.layout.addLayout(choices)
+        guide_row = QHBoxLayout()
+        self._s_guide_mode = ToggleSwitch("Guide mode")
+        self._s_guide_mode.setChecked(bool(self._app_settings.get("guide_mode", True)))
+        self._s_guide_mode.toggled.connect(self.set_guide_mode)
+        guide_row.addWidget(self._s_guide_mode)
+        guide_label = QLabel("Guide mode: show a short how-to at the top of every page")
+        guide_row.addWidget(guide_label)
+        guide_row.addStretch()
+        style_card.layout.addLayout(guide_row)
+        layout.addWidget(style_card)
 
         # ── General preferences ────────────────────────────────────────
         general_card = DashboardCard("GENERAL")
@@ -4796,6 +4999,23 @@ rm -- "$0"
                 f"{mem.used // (1024**3)} GB of {mem.total // (1024**3)} GB in use",
             )
             
+            down = up = None
+            try:
+                counters = psutil.net_io_counters()
+                now = datetime.now().timestamp()
+                previous = getattr(self, "_net_sample", None)
+                self._net_sample = (now, counters.bytes_recv, counters.bytes_sent)
+                if previous and now > previous[0]:
+                    elapsed = now - previous[0]
+                    down = max(0, counters.bytes_recv - previous[1]) / elapsed
+                    up = max(0, counters.bytes_sent - previous[2]) / elapsed
+                    connected = any(stats.isup for name, stats in psutil.net_if_stats().items()
+                                    if not name.lower().startswith(("lo", "loopback")))
+                    self.dashboard.net_card.set_rates(down, up, connected)
+            except Exception:
+                pass
+            self._update_header_readouts(cpu, ram, down, up)
+
             # Transparent, category-based health score (see src/core/health_score.py)
             from src.core.health_score import HealthScorer, explanation
             if not hasattr(self, "_health_scorer"):
@@ -5548,7 +5768,7 @@ rm -- "$0"
         
         refresh_btn = QPushButton("Refresh Hardware Info")
         refresh_btn.setFixedHeight(45)
-        refresh_btn.setStyleSheet("QPushButton { background-color: #4158D0; color: white; font-weight: bold; border-radius: 8px; } QPushButton:hover { background-color: #4b6de3; }")
+        refresh_btn.setObjectName("PrimaryBtn")
         refresh_btn.clicked.connect(self.refresh_hardware_health)
         layout.addWidget(refresh_btn)
         

@@ -4,6 +4,36 @@ from PyQt6.QtGui import QColor
 
 class ThemeManager:
     DEFAULT_THEME = "Ghost Mint"
+    # Design styles change shape, type and effects across the whole app.
+    # Colour presets stay independent, so Appearance keeps working as before.
+    DEFAULT_STYLE = "Ghosty"
+    STYLES = {
+        "Ghosty": {
+            "label": "Ghosty (balanced)",
+            "description": "The signature Ghosty control room: rounded cards, soft glow and the mascot. "
+                           "A balanced mix for everyday use.",
+            "palette": "Ghost Mint",
+            "font": "'Segoe UI'", "radius": 14, "button_radius": 9, "mono_titles": False,
+            "gradient": 0.06, "accent_border": 0.0, "mascot": True,
+        },
+        "Professional": {
+            "label": "Professional",
+            "description": "Calm, business-friendly and flat. Neutral colours, crisp edges, no flair. "
+                           "Ghosty branding stays in the sidebar.",
+            "palette": "Ghosty Professional",
+            "font": "'Segoe UI'", "radius": 8, "button_radius": 6, "mono_titles": False,
+            "gradient": 0.0, "accent_border": 0.0, "mascot": False,
+        },
+        "Hacker": {
+            "label": "Hacker",
+            "description": "Terminal-inspired: monospace type, neon readouts and glowing panel edges. "
+                           "Same tools, more fun.",
+            "palette": "Ghosty Hacker",
+            "font": "'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace",
+            "radius": 4, "button_radius": 3, "mono_titles": True,
+            "gradient": 0.10, "accent_border": 0.35, "mascot": True,
+        },
+    }
     DEFAULT_THEMES = {
         "Ghost Mint": {
             "primary": "#78e6c4",
@@ -61,6 +91,22 @@ class ThemeManager:
             "text": "#ffffff",
             "accent": "#FBAB7E"
         },
+        "Ghosty Professional": {
+            "primary": "#5b8def",
+            "secondary": "#7fb4c9",
+            "background": "#101318",
+            "surface": "#181c23",
+            "text": "#e6e9ef",
+            "accent": "#7aa3f2"
+        },
+        "Ghosty Hacker": {
+            "primary": "#39ff88",
+            "secondary": "#b26bff",
+            "background": "#05080a",
+            "surface": "#0b1210",
+            "text": "#d6ffe6",
+            "accent": "#6dffaa"
+        },
         "Clean Light": {
             "primary": "#4158D0",
             "secondary": "#8B5CF6",
@@ -85,6 +131,7 @@ class ThemeManager:
     def __init__(self, config_path="config/theme.json"):
         self.config_path = config_path
         self.current_theme = self.DEFAULT_THEME
+        self.style = self.DEFAULT_STYLE
         self.bg_intensity = 50
         self.custom_colors = {}
         self.load_settings()
@@ -97,6 +144,8 @@ class ThemeManager:
                     self.current_theme = data.get("current_theme", self.DEFAULT_THEME)
                     self.bg_intensity = data.get("bg_intensity", 50)
                     self.custom_colors = data.get("custom_colors", {})
+                    style = data.get("style", self.DEFAULT_STYLE)
+                    self.style = style if style in self.STYLES else self.DEFAULT_STYLE
             except:
                 pass
 
@@ -106,8 +155,22 @@ class ThemeManager:
             json.dump({
                 "current_theme": self.current_theme,
                 "bg_intensity": self.bg_intensity,
-                "custom_colors": self.custom_colors
+                "custom_colors": self.custom_colors,
+                "style": self.style,
             }, f)
+
+    def style_settings(self):
+        return self.STYLES.get(self.style, self.STYLES[self.DEFAULT_STYLE])
+
+    def set_style(self, style_name, use_palette=True):
+        """Switch the design style; optionally also switch to its matching colours."""
+        if style_name not in self.STYLES:
+            return False
+        self.style = style_name
+        if use_palette:
+            self.current_theme = self.STYLES[style_name]["palette"]
+        self.save_settings()
+        return True
 
     def get_theme_colors(self):
         colors = self.DEFAULT_THEMES.get(self.current_theme, self.DEFAULT_THEMES[self.DEFAULT_THEME]).copy()
@@ -162,6 +225,19 @@ class ThemeManager:
         primary_ink = "#11151b" if QColor(colors["primary"]).lightness() > 140 else "#ffffff"
         accent = colors["primary"]
         text = colors["text"]
+        style = self.style_settings()
+        font = style["font"]
+        radius = style["radius"]
+        button_radius = style["button_radius"]
+        card_border = blend(border, accent, style["accent_border"]) if style["accent_border"] else border
+        if style["gradient"]:
+            card_top = blend(surface, accent, style["gradient"] / 2)
+            card_fill = (f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {card_top}, "
+                         f"stop:1 {blend(surface, background, 0.35)})")
+        else:
+            card_fill = surface
+        title_transform = "letter-spacing: 2px;" if style["mono_titles"] else ""
+        section_color = accent if style["mono_titles"] else muted
 
         return f"""
             QMainWindow, QDialog {{
@@ -169,7 +245,7 @@ class ThemeManager:
             }}
             QWidget {{
                 background: transparent; color: {text};
-                font-family: 'Segoe UI'; font-size: 12px;
+                font-family: {font}; font-size: 12px;
             }}
             QWidget#RightPanel {{ background: {background}; }}
             QFrame#AppearanceOverlay {{
@@ -196,8 +272,11 @@ class ThemeManager:
                 background: {background}; border: none; border-bottom: 1px solid {border};
             }}
             QLabel#BrandName {{ font-size: 21px; font-weight: 700; letter-spacing: 1px; }}
-            QLabel#BrandTagline, QLabel#SectionTitle, QLabel#NavSection {{
+            QLabel#BrandTagline, QLabel#NavSection {{
                 color: {muted}; font-size: 10px; font-weight: 600; letter-spacing: 1.5px;
+            }}
+            QLabel#SectionTitle {{
+                color: {section_color}; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; {title_transform}
             }}
             QLabel#NavSection {{ padding: 18px 12px 5px 12px; }}
             QLabel#MutedText {{ color: {muted}; font-size: 11px; }}
@@ -208,14 +287,35 @@ class ThemeManager:
             QLabel#HeroTitle {{ font-size: 32px; font-weight: 600; }}
             QLabel#MetricValue {{ font-size: 32px; font-weight: 600; }}
             QFrame#DashboardHero {{
-                background: {surface}; border: 1px solid {border};
-                border-top: 2px solid {accent}; border-radius: 12px;
+                background: {card_fill}; border: 1px solid {card_border};
+                border-top: 2px solid {accent}; border-radius: {radius}px;
             }}
             QFrame#DashboardCard, QFrame#MonitorCard {{
-                background: {surface}; border: 1px solid {border}; border-radius: 10px;
+                background: {card_fill}; border: 1px solid {card_border}; border-radius: {radius}px;
             }}
+            QFrame#DashboardCard:hover, QFrame#MonitorCard:hover {{ border-color: {blend(card_border, accent, 0.45)}; }}
+            QLabel#CardTitle {{ font-size: 15px; font-weight: 600; }}
+            QLabel#StatusText {{ font-size: 11px; font-weight: 600; }}
+            QLabel#ReadoutChip {{
+                background: {blend(background, surface, 0.6)}; border: 1px solid {border};
+                border-radius: {button_radius}px; padding: 4px 9px; color: {muted};
+                font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; font-size: 10px;
+            }}
+            QFrame#GuideBanner {{
+                background: {blend(background, accent, 0.07)}; border: none;
+                border-bottom: 1px solid {blend(border, accent, 0.3)};
+            }}
+            QLabel#GuideTitle {{ color: {accent}; font-weight: 600; font-size: 12px; }}
+            QFrame#HelpCard {{
+                background: {blend(sidebar, accent, 0.08)}; border: 1px solid {blend(colors['sidebar_border'], accent, 0.35)};
+                border-radius: {radius}px;
+            }}
+            QFrame#StyleChoice {{
+                background: {surface}; border: 1px solid {border}; border-radius: {radius}px;
+            }}
+            QFrame#StyleChoice[selected="true"] {{ border: 2px solid {accent}; background: {hover}; }}
             QPushButton {{
-                background: {surface}; border: 1px solid {border}; border-radius: 7px;
+                background: {surface}; border: 1px solid {border}; border-radius: {button_radius}px;
                 padding: 8px 14px; color: {text}; min-height: 16px;
             }}
             QPushButton:hover {{ background: {hover}; border-color: {accent}; }}
@@ -246,7 +346,7 @@ class ThemeManager:
             }}
             QLineEdit#ToolSearch:focus {{ border-color: {accent}; }}
             QGroupBox {{
-                background: {surface}; border: 1px solid {border}; border-radius: 9px;
+                background: {card_fill}; border: 1px solid {card_border}; border-radius: {radius}px;
                 margin-top: 18px; padding: 12px;
             }}
             QGroupBox::title {{
@@ -271,7 +371,7 @@ class ThemeManager:
             }}
             QComboBox QAbstractItemView {{ background: {surface}; color: {text}; selection-background-color: {hover}; }}
             QTreeWidget, QListWidget {{
-                background: {surface}; border: 1px solid {border}; border-radius: 8px; color: {text};
+                background: {surface}; border: 1px solid {card_border}; border-radius: {radius}px; color: {text};
             }}
             QTreeWidget::item, QListWidget::item {{ padding: 8px; border-bottom: 1px solid {border}; }}
             QTreeWidget::item:selected, QListWidget::item:selected {{
@@ -281,7 +381,7 @@ class ThemeManager:
                 background: {surface}; color: {muted}; padding: 8px;
                 border: none; border-bottom: 1px solid {border}; font-weight: 600;
             }}
-            QTabWidget::pane {{ background: {surface}; border: 1px solid {border}; border-radius: 8px; }}
+            QTabWidget::pane {{ background: {surface}; border: 1px solid {card_border}; border-radius: {radius}px; }}
             QTabBar::tab {{ background: transparent; color: {muted}; padding: 11px 16px; border-bottom: 2px solid transparent; }}
             QTabBar::tab:selected {{ color: {text}; border-bottom: 2px solid {accent}; }}
             QProgressBar {{ background: {hover}; border: none; border-radius: 3px; text-align: center; }}
@@ -299,5 +399,18 @@ class ThemeManager:
             QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
             QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
             QFrame#NotificationBanner {{ background: {hover}; border-bottom: 1px solid {border}; }}
+            QCheckBox {{ spacing: 8px; }}
+            QCheckBox::indicator {{
+                width: 15px; height: 15px; border: 1px solid {blend(border, text, 0.25)};
+                border-radius: {min(4, button_radius)}px; background: {background};
+            }}
+            QCheckBox::indicator:hover {{ border-color: {accent}; }}
+            QCheckBox::indicator:checked {{ background: {accent}; border-color: {accent}; }}
+            QCheckBox::indicator:disabled {{ background: {hover}; border-color: {border}; }}
+            QTreeView::indicator, QListView::indicator {{
+                width: 14px; height: 14px; border: 1px solid {blend(border, text, 0.25)};
+                border-radius: 3px; background: {background};
+            }}
+            QTreeView::indicator:checked, QListView::indicator:checked {{ background: {accent}; border-color: {accent}; }}
             QToolTip {{ background: {surface}; color: {text}; border: 1px solid {border}; padding: 6px; }}
         """
