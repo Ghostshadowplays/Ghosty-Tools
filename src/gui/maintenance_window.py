@@ -17,18 +17,20 @@ import sys
 
 from PyQt6.QtCore import QByteArray, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QTimer, Qt, pyqtSignal
 from PyQt6.QtGui import (QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
-                         QTextCharFormat, QTextCursor)
+                         QTextBlockFormat, QTextCharFormat, QTextCursor)
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
                              QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton,
-                             QScrollArea, QSizePolicy, QStackedWidget, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                             QWidget)
+                             QScrollArea, QSizePolicy, QSpacerItem, QStackedWidget, QTextEdit, QTreeWidget,
+                             QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from src.utils.helpers import get_resource_path
 
 PURPLE = "#C586F0"
 CYAN = "#00C8FF"
-NEON_PURPLE = "#B14CFF"
+NEON_PURPLE = "#D61CFF"   # vivid magenta from the reference render
+AQUA = "#00EEFF"          # electric aqua from the reference render
+WIZARD_MAGENTA = "#C21FF0"
 MASCOT_PATH = "images/maintenance_ghost.png"  # the ghost from the GhostyWare render, soft-edged
 FALLBACK_MASCOT_PATH = "images/ghostmascot.png"
 
@@ -284,6 +286,54 @@ QPlainTextEdit#MaintLog QScrollBar:vertical {{ background: rgba(40, 50, 120, 90)
 QPlainTextEdit#MaintLog QScrollBar::handle:vertical {{ background: #4a55c8; border-radius: 4px; min-height: 30px; }}
 QTreeWidget#MaintSteps {{ font-family: 'Segoe UI', 'Inter', sans-serif; font-size: 12px; color: #e6e6f0;
                           background: rgba(3, 4, 14, 150); border: 1px solid rgba(91, 77, 255, 90); }}
+/* Vivid layer: colours and sizes from the second (1366x766) GhostyWare reference render. */
+QLabel#MaintBrand {{ font-size: 35px; color: #DB11FE; }}
+QLabel#MaintByline {{ font-size: 15px; }}
+QLabel#MaintTitle {{ font-size: 21px; font-weight: 700; color: #DB11FE; }}
+QLabel#MaintSubtle {{ font-size: 18px; color: #f2f2fa; }}
+QLabel#MaintHero {{ font-size: 47px; font-weight: 800; }}
+QLabel#MaintHeroSub {{ font-size: 24px; color: {AQUA}; }}
+QLabel#MaintCardTitle {{ font-size: 18px; font-weight: 600; color: #E439FD; }}
+QLabel#MaintCurrent {{ font-size: 19px; font-weight: 600; }}
+QLabel#MaintPercent {{ font-size: 50px; font-weight: 700; color: {AQUA}; }}
+QLabel#MaintCountName {{ font-size: 17px; color: #eef0fa; }}
+QLabel#MaintCountValue {{ font-size: 18px; font-weight: 700; }}
+QLabel#MaintCountValue[kind="current"] {{ color: {AQUA}; font-size: 17px; }}
+QLabel#MaintSection {{ font-size: 19px; font-weight: 600; color: {AQUA}; }}
+QPlainTextEdit#MaintLog {{ font-size: 14px; color: #eef0fa; border-top: 2px solid rgba(0, 238, 255, 110); padding-top: 8px; }}
+QProgressBar#MaintOverall {{ min-height: 20px; max-height: 20px; border-radius: 12px; background: #0a0d2a;
+                             border: 2px solid #2b3a8f; }}
+QProgressBar#MaintOverall::chunk {{ border-radius: 11px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                    stop:0 #D400FF, stop:0.55 #8a4dff, stop:1 {AQUA}); }}
+QLabel#MaintLoreTag {{ font-size: 19px; font-weight: 700; color: #DB11FE; }}
+QLabel#MaintLoreTitle {{ font-size: 23px; font-weight: 800; }}
+QLabel#MaintLoreBody {{ font-size: 15px; color: #f4f4fa; }}
+QLabel#MaintMotto {{ font-size: 19px; font-weight: 800; color: {AQUA}; }}
+QPushButton#MaintLoreNav {{ font-size: 52px; color: #E439FD; }}
+QPushButton#MaintLoreNav:hover {{ color: {AQUA}; }}
+QPushButton#MaintWinBtn {{ font-size: 32px; color: #E439FD; }}
+QPushButton#MaintWinBtn:hover {{ color: {AQUA}; }}
+QLabel#MaintFooterLeft {{ font-size: 19px; color: #C21BEA; }}
+QLabel#MaintFooterMid {{ font-size: 16px; letter-spacing: 6px; color: #B20DD5; font-weight: 600; }}
+QLabel#MaintFooterRight {{ font-size: 19px; color: #00E0E4; }}
+QFrame#MaintFooterLine {{ min-height: 3px; max-height: 3px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+    stop:0 rgba(214, 28, 255, 0), stop:1 #D61CFF); }}
+QFrame#MaintFooterLineR {{ min-height: 3px; max-height: 3px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+    stop:0 #D61CFF, stop:1 rgba(214, 28, 255, 0)); }}
+QFrame#MaintHeader, QFrame#MaintFooter {{ border: 2px solid qlineargradient(x1:0, y1:0, x2:1, y2:0,
+    stop:0 #D61CFF, stop:0.5 #7a4dff, stop:1 {AQUA}); border-radius: 16px; background: qlineargradient(
+    x1:0, y1:0, x2:1, y2:0, stop:0 rgba(44, 0, 82, 235), stop:0.3 rgba(2, 1, 12, 242), stop:0.7 rgba(1, 2, 14, 242),
+    stop:1 rgba(0, 14, 42, 235)); }}
+QFrame#MaintPanel {{ background-color: rgba(3, 2, 18, 228); border: 3px solid qlineargradient(
+    x1:0, y1:0, x2:1, y2:1, stop:0 #D61CFF, stop:0.6 #6a4dff, stop:1 #2f7bff); }}
+QFrame#MaintGlowPanel {{ background-color: rgba(0, 6, 22, 225); border: 3px solid qlineargradient(
+    x1:0, y1:0, x2:1, y2:1, stop:0 #2f8cff, stop:1 {AQUA}); }}
+QFrame#MaintLore {{ background-color: rgba(1, 3, 16, 205); border: 3px solid qlineargradient(
+    x1:0, y1:0, x2:1, y2:0, stop:0 #D61CFF, stop:0.5 #7a5cff, stop:1 {AQUA}); }}
+QFrame#MaintDivider {{ background: rgba(214, 28, 255, 170); }}
+QPlainTextEdit#MaintLog QScrollBar:vertical {{ background: rgba(60, 70, 190, 110); width: 10px; border-radius: 5px; }}
+QPlainTextEdit#MaintLog QScrollBar::handle:vertical {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+    stop:0 #8a5cff, stop:1 #4a6bff); border-radius: 5px; min-height: 40px; }}
 """
 
 
@@ -313,6 +363,8 @@ def _icon_pixmap(name, color, size, stroke=1.8):
         scaled = artwork.scaledToHeight(size * 2, Qt.TransformationMode.SmoothTransformation)
         scaled.setDevicePixelRatio(2)
         return scaled
+    if name == "ring":
+        stroke = max(stroke, 2.6)  # the reference's pending ring is a bold outline
     drawing = _ICON_PATHS[name].replace("currentColor", color)
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" '
            f'stroke="{color}" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">{drawing}</svg>')
@@ -338,7 +390,7 @@ def _icon_label(name, color, size, object_name=None):
 class Spinner(QWidget):
     """Small arc spinner painted with QPainter; it only turns while an operation is running."""
 
-    def __init__(self, size=22, color=CYAN, parent=None):
+    def __init__(self, size=22, color=AQUA, parent=None):
         super().__init__(parent)
         self.setFixedSize(size, size)
         self.color = QColor(color)
@@ -368,11 +420,12 @@ class Spinner(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(3, 3, self.width() - 6, self.height() - 6)
         track = QColor(self.color)
-        track.setAlpha(60)
-        painter.setPen(QPen(track, 2.6))
+        track.setAlpha(45)
+        thickness = max(2.6, self.width() * 0.11)
+        painter.setPen(QPen(track, thickness))
         painter.drawEllipse(rect)
         if self.timer.isActive():
-            painter.setPen(QPen(self.color, 2.8, cap=Qt.PenCapStyle.RoundCap))
+            painter.setPen(QPen(self.color, thickness, cap=Qt.PenCapStyle.RoundCap))
             painter.drawArc(rect, -self.angle * 16, 270 * 16)
         painter.end()
 
@@ -390,13 +443,13 @@ def paint_neon_waves(width, height):
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     w, h = float(width), float(height)
-    unit = min(w / 1361.0, h / 771.0)
+    unit = min(w / 1366.0, h / 766.0)
 
     # Deep negative space: black in the middle, the faintest navy towards the edges.
     base = QLinearGradient(QPointF(0, 0), QPointF(w, h))
-    base.setColorAt(0.0, QColor("#05031a"))
-    base.setColorAt(0.45, QColor("#020309"))
-    base.setColorAt(1.0, QColor("#020a1f"))
+    base.setColorAt(0.0, QColor("#12033a"))
+    base.setColorAt(0.40, QColor("#010424"))
+    base.setColorAt(1.0, QColor("#001640"))
     painter.fillRect(QRectF(0, 0, w, h), base)
 
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
@@ -462,24 +515,29 @@ def paint_neon_waves(width, height):
         streak(cx, cy, size * 16, colour, 150, 2.2)
         streak(cx, cy, size * 7, QColor(255, 255, 255), 120, 1.0)
 
-    purple, blue, cyan = QColor(PURPLE), QColor("#4f6bff"), QColor(CYAN)
-    violet = QColor("#9b4dff")
+    purple, blue, cyan = QColor("#D61CFF"), QColor("#3d6bff"), QColor(AQUA)
+    violet = QColor("#9b30ff")
 
-    # Soft bloom around the light sources (kept low so the space stays dark).
-    bloom(w * 0.13, h * 0.47, w * 0.20, violet, 60)       # behind the ghost
-    bloom(w * 0.98, h * 0.04, w * 0.22, QColor("#1f6bff"), 70)
-    bloom(w * 0.02, h * 0.97, w * 0.20, violet, 55)
-    bloom(w * 0.92, h * 0.96, w * 0.18, cyan, 40)
+    # Vivid bloom, as in the reference: hot magenta around the ghost, electric blue and aqua on
+    # the right, magenta under the lore panel.  Strong but soft, so panel text stays readable.
+    bloom(w * 0.15, h * 0.40, w * 0.26, purple, 120)      # behind the ghost
+    bloom(w * 0.13, h * 0.42, w * 0.12, violet, 90)
+    bloom(w * 0.15, h * 0.60, w * 0.22, QColor("#7a2cff"), 55)  # floor glow under the ghost
+    bloom(w * 0.97, h * 0.10, w * 0.24, QColor("#1f6bff"), 110)
+    bloom(w * 0.99, h * 0.62, w * 0.24, QColor("#0a6bff"), 130)
+    bloom(w * 0.99, h * 0.40, w * 0.12, cyan, 60)
+    bloom(w * 0.02, h * 0.95, w * 0.20, purple, 80)
+    bloom(w * 0.93, h * 0.95, w * 0.20, cyan, 60)
 
     # Beams start at the left and right edges and fade out well before the centre (at most ~38% in).
     # Left edge: purple into violet; right edge: blue into cyan.  Widths vary for depth.
-    for y, length, width_px, colour, alpha in ((0.30, 0.30, 7, purple, 150), (0.46, 0.22, 3, violet, 170),
-                                               (0.60, 0.36, 12, violet, 110), (0.74, 0.18, 2, purple, 190),
-                                               (0.88, 0.27, 5, QColor("#7a5cff"), 140), (1.00, 0.33, 9, purple, 110)):
+    for y, length, width_px, colour, alpha in ((0.30, 0.26, 7, purple, 170), (0.46, 0.20, 3, violet, 190),
+                                               (0.60, 0.32, 12, violet, 130), (0.74, 0.18, 2, purple, 210),
+                                               (0.88, 0.27, 5, QColor("#8a4dff"), 170), (1.00, 0.33, 9, purple, 140)):
         beam(0.0, h * y, w * length, width_px, colour, alpha, inward=1)
-    for y, length, width_px, colour, alpha in ((0.06, 0.34, 10, cyan, 120), (0.20, 0.20, 3, cyan, 180),
-                                               (0.34, 0.30, 6, QColor("#2f8cff"), 150), (0.50, 0.16, 2, cyan, 190),
-                                               (0.62, 0.28, 8, blue, 120), (0.80, 0.22, 4, cyan, 160)):
+    for y, length, width_px, colour, alpha in ((0.06, 0.36, 12, cyan, 150), (0.20, 0.22, 3, cyan, 210),
+                                               (0.34, 0.30, 7, QColor("#2f8cff"), 180), (0.50, 0.16, 2, cyan, 220),
+                                               (0.62, 0.30, 9, blue, 150), (0.80, 0.24, 4, cyan, 190)):
         beam(w, h * y, w * length, width_px, colour, alpha, inward=-1)
 
     # Subtle horizontal streaks.
@@ -501,10 +559,10 @@ def paint_neon_waves(width, height):
     return pixmap
 
 
-def draw_neon_frame(painter, rect, radius, start=NEON_PURPLE, end=CYAN, strength=1.0):
+def draw_neon_frame(painter, rect, radius, start=NEON_PURPLE, end=AQUA, strength=1.0):
     """Soft neon glow around a rounded box: wide faint strokes narrowing to a bright edge."""
     gradient = QLinearGradient(rect.topLeft(), rect.topRight())
-    for width_px, alpha in ((18, 14), (11, 26), (6, 50), (3, 110)):
+    for width_px, alpha in ((22, 18), (13, 36), (7, 75), (3, 170)):
         for stop, colour in ((0.0, start), (1.0, end)):
             c = QColor(colour)
             c.setAlpha(int(alpha * strength))
@@ -582,6 +640,11 @@ class LorePanel(QFrame):
         motto.setAlignment(Qt.AlignmentFlag.AlignCenter)
         content.addWidget(motto)
         layout.addWidget(self.content, 1)
+        # The reference's glowing wisp, decoration only (hidden if the artwork is missing).
+        self.wisp = QLabel()
+        self.wisp.setObjectName("MaintLoreWisp")
+        self.wisp.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.wisp)
         right_divider = QFrame()
         right_divider.setObjectName("MaintDivider")
         layout.addWidget(right_divider)
@@ -605,12 +668,20 @@ class LorePanel(QFrame):
         """Resize the lore panel's fixed parts to the window's reference scale."""
         def px(value):
             return max(1, int(round(value * scale)))
-        self._layout.setContentsMargins(px(12), px(10), px(12), px(10))
+        self._layout.setContentsMargins(px(12), px(10), px(12), px(4))
+        self.content.layout().setSpacing(px(2))
         self._layout.setSpacing(px(16))
         for button in (self.prev_button, self.next_button):
-            button.setFixedWidth(px(62))
-        self.book.setPixmap(_icon_pixmap("book", PURPLE, px(80), stroke=1.4))
-        self.book.setFixedWidth(px(150))
+            button.setFixedWidth(px(52))
+        self.book.setPixmap(_icon_pixmap("book", PURPLE, px(90), stroke=1.4))
+        self.book.setFixedWidth(px(138))
+        wisp = QPixmap(get_resource_path(f"{ARTWORK_DIR}/wisp.png"))
+        self.wisp.setVisible(not wisp.isNull())
+        if not wisp.isNull():
+            wisp = wisp.scaledToHeight(px(132) * 2, Qt.TransformationMode.SmoothTransformation)
+            wisp.setDevicePixelRatio(2)
+            self.wisp.setPixmap(wisp)
+            self.wisp.setFixedWidth(px(200))
         self.body.setMinimumHeight(0)
 
     def _show(self, index):
@@ -619,7 +690,7 @@ class LorePanel(QFrame):
         self.tag.setText(tag.split("—", 1)[-1].strip())
         self.title.setText(title)
         # Paragraphs with a small gap, as in the reference (plain newlines leave a whole blank line).
-        paragraphs = "".join(f"<p style='margin:0 0 6px 0'>{part}</p>" for part in body.split("\n\n"))
+        paragraphs = "".join(f"<p style='margin:0 0 4px 0'>{part}</p>" for part in body.split("\n\n"))
         self.body.setText(paragraphs)
 
     def start(self):
@@ -725,6 +796,8 @@ class MaintenanceWindow(QDialog):
         self.hero_sub.setWordWrap(True)
         right.addWidget(self.hero_title)
         right.addWidget(self.hero_sub)
+        for hero in (self.hero_title, self.hero_sub):
+            hero.setContentsMargins(0, 0, 40, 0)  # the reference centres the heading slightly left
         cards = self._cards_row = QHBoxLayout()
         cards.setSpacing(10)
         self.stack = QStackedWidget()
@@ -734,9 +807,10 @@ class MaintenanceWindow(QDialog):
         self.stack.addWidget(self._completion_page())
         for flexible in (self.stack,):
             flexible.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        cards.addWidget(self.stack, 508)        # reference card widths: 508 px and 422 px
-        cards.addWidget(self._log_panel(), 422)
-        right.addSpacing(10)
+        cards.addWidget(self.stack, 515)        # reference card widths: 515 px and 417 px
+        cards.addWidget(self._log_panel(), 417)
+        self._cards_gap = QSpacerItem(0, 4, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        right.addSpacerItem(self._cards_gap)
         right.addLayout(cards)
         right.addStretch(1)
         content_row.addLayout(right, 1)
@@ -751,7 +825,7 @@ class MaintenanceWindow(QDialog):
         self.stack.currentChanged.connect(lambda _index: self.update())
         for watched in (self.stack, self._log_frame, self.lore):
             watched.installEventFilter(self)
-        self._set_hero("Meet the <span style='color:%s'>Ghosty Wizard</span>" % PURPLE,
+        self._set_hero("Meet the <span style='color:%s'>Ghosty Wizard</span>" % WIZARD_MAGENTA,
                        "Choose what the wizard should look after today.")
         self.wizard_timer = QTimer(self)
         self.wizard_timer.timeout.connect(self._rotate_wizard_line)
@@ -760,7 +834,7 @@ class MaintenanceWindow(QDialog):
         self._apply_scale()
 
     # ── reference scaling ────────────────────────────────────────────────
-    REFERENCE_SIZE = (1361, 771)
+    REFERENCE_SIZE = (1366, 766)
 
     def _icon(self, name, color, size, object_name=None):
         label = _icon_label(name, color, size, object_name)
@@ -779,30 +853,37 @@ class MaintenanceWindow(QDialog):
             return max(1, int(round(value * scale)))
 
         self.setStyleSheet(re.sub(r"(-?\d+(?:\.\d+)?)px", lambda m: f"{px(float(m.group(1)))}px", STYLE))
-        self._outer.setContentsMargins(px(5), px(5), px(5), px(4))
+        self._outer.setContentsMargins(px(5), px(5), px(5), px(6))
         self._outer.setSpacing(px(4))
-        self._header_frame.setFixedHeight(px(82))
-        self._header_layout.setContentsMargins(px(30), px(8), px(26), px(8))
-        self._header_layout.setSpacing(px(14))
-        self._footer_frame.setFixedHeight(px(62))
-        self._footer_layout.setContentsMargins(px(26), px(6), px(26), px(6))
-        self.body_layout.setContentsMargins(px(14), px(8), px(14), px(6))
-        self.body_layout.setSpacing(px(22))
-        self.warning_banner.setMinimumWidth(px(300))
-        self.warning_banner.setMaximumWidth(px(440))
-        self.lore.body.setMaximumWidth(px(760))
-        self._content_row.setSpacing(px(14))
+        self._header_frame.setFixedHeight(px(77))
+        self._header_layout.setContentsMargins(px(36), px(6), px(30), px(6))
+        self._header_layout.setSpacing(px(16))
+        self._footer_frame.setFixedHeight(px(72))
+        self._footer_layout.setContentsMargins(px(26), px(6), px(22), px(6))
+        self.body_layout.setContentsMargins(px(20), px(8), px(16), px(18))
+        self.body_layout.setSpacing(px(15))
+        self.warning_banner.setMinimumWidth(px(250))
+        self.warning_banner.setMaximumWidth(px(380))
+        self.lore.body.setMaximumWidth(px(770))
+        self._content_row.setSpacing(px(16))
+        self._cards_gap.changeSize(0, px(4))
         self._cards_row.setSpacing(px(10))
-        self.mascot.setFixedSize(px(372), px(382))
+        self.mascot.setFixedSize(px(362), px(352))
         for frame in (self.stack, self._log_frame):
-            frame.setFixedHeight(px(270))
-        self.lore.setFixedHeight(px(192))
+            frame.setFixedHeight(px(264))
+        self.lore.setFixedHeight(px(188))
+        self._progress_layout.setContentsMargins(px(24), px(12), px(22), px(8))
+        self._progress_layout.setSpacing(px(4))
+        self._count_grid.setVerticalSpacing(px(18))
+        self._grid_gap.changeSize(0, px(14))
+        self._count_grid.setHorizontalSpacing(px(20))
+        self._log_layout.setContentsMargins(px(18), px(12), px(16), px(14))
         self.lore.set_scale(scale)
         for label, name, color, size in self._icons:
             pixmap = _icon_pixmap(name, color, px(size))
             label.setPixmap(pixmap)
             label.setFixedSize(pixmap.deviceIndependentSize().toSize())
-        self.spinner.setFixedSize(px(26), px(26))
+        self.spinner.setFixedSize(px(32), px(32))
         self.log.setTabStopDistance(px(16))
         self._scale_mascot()
         full = self.count_values["current"].property("full_text")
@@ -818,10 +899,10 @@ class MaintenanceWindow(QDialog):
         layout.setContentsMargins(22, 10, 16, 10)
         layout.setSpacing(16)
         # Brand mark: the app's ghost line icon.  The mascot artwork itself is shown only once.
-        layout.addWidget(self._icon("logo", PURPLE, 46, "MaintHeaderLogo"))
+        layout.addWidget(self._icon("logo", PURPLE, 54, "MaintHeaderLogo"))
         brand = QVBoxLayout()
         brand.setSpacing(0)
-        name = QLabel(f"GHOSTY <span style='color:{CYAN}'>TOOLS</span>")
+        name = QLabel(f"GHOSTY <span style='color:{AQUA}'>TOOLS</span>")
         name.setObjectName("MaintBrand")
         name.setTextFormat(Qt.TextFormat.RichText)
         by = QLabel("by Ghostshadow")
@@ -834,7 +915,7 @@ class MaintenanceWindow(QDialog):
         divider.setObjectName("MaintDivider")
         divider.setFixedHeight(40)
         layout.addWidget(divider)
-        layout.addWidget(self._icon("gear", PURPLE, 50, "MaintGear"))
+        layout.addWidget(self._icon("gear", PURPLE, 52, "MaintGear"))
         title = QVBoxLayout()
         title.setSpacing(0)
         section = QLabel("FULL SYSTEM MAINTENANCE")
@@ -974,7 +1055,7 @@ class MaintenanceWindow(QDialog):
         layout.addSpacing(20)
         layout.addWidget(right)
         layout.addSpacing(10)
-        layout.addWidget(self._icon("infinity", CYAN, 28))
+        layout.addWidget(self._icon("infinity", AQUA, 28))
         return footer
 
     @staticmethod
@@ -982,7 +1063,7 @@ class MaintenanceWindow(QDialog):
         line = QFrame()
         line.setObjectName("MaintFooterLineR" if reverse else "MaintFooterLine")
         line.setFixedHeight(3)
-        line.setMinimumWidth(40)
+        line.setMinimumWidth(12)
         return line
 
     def _set_hero(self, title_html, subtitle):
@@ -1091,6 +1172,8 @@ class MaintenanceWindow(QDialog):
         self.bar_animation = QPropertyAnimation(self.overall_bar, b"value", self)
         self.bar_animation.setDuration(600)
         self.bar_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._grid_gap = QSpacerItem(0, 14, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        layout.addSpacerItem(self._grid_gap)
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(12)
@@ -1100,10 +1183,10 @@ class MaintenanceWindow(QDialog):
                                                          ("current", "◌", "Current Operation"),
                                                          ("pending", "○", "Pending Operations"))):
             if key == "current":
-                icon_label = self.spinner = Spinner(26, CYAN)
+                icon_label = self.spinner = Spinner(26, AQUA)
             else:
                 icon_label = self._icon("check" if key == "done" else "ring",
-                                        PURPLE if key == "done" else "#2f8cff", 26, "MaintCountIcon")
+                                        "#D61CFF" if key == "done" else "#2f6bff", 30, "MaintCountIcon")
                 icon_label.setProperty("kind", key)
             name_label = QLabel(name)
             name_label.setObjectName("MaintCountName")
@@ -1155,7 +1238,7 @@ class MaintenanceWindow(QDialog):
         self.summary_text = QPlainTextEdit()
         self.summary_text.setObjectName("MaintLog")
         self.summary_text.setReadOnly(True)
-        self.summary_text.setMinimumHeight(240)
+        self.summary_text.setMinimumHeight(0)  # scrolls inside the reference-sized card
         layout.addWidget(self.summary_text, 1)
         row = QHBoxLayout()
         recovery = QPushButton("Open Recovery Centre")
@@ -1177,7 +1260,7 @@ class MaintenanceWindow(QDialog):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(20, 12, 18, 12)
         top = QHBoxLayout()
-        top.addWidget(self._icon("log", CYAN, 30))
+        top.addWidget(self._icon("log", AQUA, 30))
         top.addSpacing(6)
         label = QLabel("Maintenance Activity Log")
         label.setObjectName("MaintSection")
@@ -1261,7 +1344,7 @@ class MaintenanceWindow(QDialog):
         worker.summary_ready.connect(self.on_summary)
         self.stack.setCurrentIndex(1)
         self.header_status.setText("Optimising your system...")
-        self._set_hero("The <span style='color:%s'>Ghosty Wizard</span> is at work!" % NEON_PURPLE,
+        self._set_hero("The <span style='color:%s'>Ghosty Wizard</span> is at work!" % WIZARD_MAGENTA,
                        "Preparing the spellbook...")
         self._set_warning("running")
         self._keep_awake(True)
@@ -1273,6 +1356,11 @@ class MaintenanceWindow(QDialog):
         stamp = datetime.now().strftime("%H:%M:%S")
         # "▸" marks the running operation, as in the reference; it is removed when it finishes.
         self.log.appendPlainText(f"{'▸' if current else ''}\t[{stamp}]\t{payload.get('message', '')}")
+        # Airy line spacing, as in the reference log.
+        spacing = QTextBlockFormat()
+        spacing.setLineHeight(138, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+        cursor = QTextCursor(self.log.document().lastBlock())
+        cursor.mergeBlockFormat(spacing)
         if current:
             self._clear_current_marker()
             self._current_block = self.log.document().lastBlock().blockNumber()
@@ -1295,7 +1383,7 @@ class MaintenanceWindow(QDialog):
             if block.isValid():
                 selection = QTextEdit.ExtraSelection()
                 fmt = QTextCharFormat()
-                fmt.setForeground(QColor(CYAN))
+                fmt.setForeground(QColor(AQUA))
                 fmt.setFontWeight(700)
                 fmt.setBackground(QColor(0, 200, 255, 28))
                 selection.format = fmt
@@ -1330,7 +1418,8 @@ class MaintenanceWindow(QDialog):
         label = self.count_values["current"]
         label.setProperty("full_text", text)
         label.setToolTip(text)
-        width = max(60, self._progress_page_frame.width() // 2 - 20)
+        label.ensurePolished()
+        width = max(60, int(self._progress_page_frame.width() * 0.42))
         label.setText(label.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, width))
 
     def _rotate_wizard_line(self):
@@ -1395,7 +1484,7 @@ class MaintenanceWindow(QDialog):
         self.header_status.setText(f"Maintenance {outcome.lower()}")
         self._keep_awake(False)
         self._set_warning("done", restart=bool(summary.get("restart_recommended")))
-        self._set_hero("The <span style='color:%s'>Ghosty Wizard</span> has finished!" % NEON_PURPLE, outcome)
+        self._set_hero("The <span style='color:%s'>Ghosty Wizard</span> has finished!" % WIZARD_MAGENTA, outcome)
         self.outcome_label.setText({
             "Successfully completed": "Successfully completed. Every step finished and was verified.",
             "Completed with warnings": "Completed with warnings. Some steps could not be verified or need your attention.",
@@ -1455,13 +1544,13 @@ class MaintenanceWindow(QDialog):
         painter.drawPixmap(0, 0, self._backdrop)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         # Outer window frame and the boxed main area, like the reference.
-        draw_neon_frame(painter, QRectF(self.rect()).adjusted(4, 4, -4, -4), 22, NEON_PURPLE, "#2f8cff", 0.9)
+        draw_neon_frame(painter, QRectF(self.rect()).adjusted(4, 4, -4, -4), 22, NEON_PURPLE, "#2f8cff", 0.8)
         header, footer = self._header_frame, self._footer_frame
         main = QRectF(4, header.geometry().bottom() + 5, self.width() - 8,
                       footer.geometry().top() - header.geometry().bottom() - 10).adjusted(10, 0, -10, 0)
-        draw_neon_frame(painter, main, 18, NEON_PURPLE, CYAN, 0.8)
+        draw_neon_frame(painter, main, 18, NEON_PURPLE, AQUA, 1.0)
         for frame in (header, footer):
-            draw_neon_frame(painter, QRectF(frame.geometry()).adjusted(1, 1, -1, -1), 16, NEON_PURPLE, CYAN)
+            draw_neon_frame(painter, QRectF(frame.geometry()).adjusted(1, 1, -1, -1), 16, NEON_PURPLE, AQUA)
         # Glow around the cards inside the scroll area (clipped to what is visible).
         viewport = self.scroll.viewport()
         clip = QRectF(QPointF(viewport.mapTo(self, viewport.rect().topLeft())), viewport.size().toSizeF())
@@ -1481,9 +1570,9 @@ class MaintenanceWindow(QDialog):
         if page is not None and page.isVisible():
             panels.append((page, NEON_PURPLE, "#3d7bff", 16))
         if self._log_frame.isVisible():
-            panels.append((self._log_frame, "#3d7bff", CYAN, 16))
+            panels.append((self._log_frame, "#3d7bff", AQUA, 16))
         if self.lore.isVisible():
-            panels.append((self.lore, NEON_PURPLE, CYAN, 18))
+            panels.append((self.lore, NEON_PURPLE, AQUA, 18))
         return panels
 
     def keyPressEvent(self, event):  # noqa: N802 - Qt API

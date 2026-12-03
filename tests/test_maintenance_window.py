@@ -155,14 +155,14 @@ class MaintenanceWindowTests(unittest.TestCase):
         from PyQt6.QtCore import Qt as QtNS
         self.window.setWindowState(QtNS.WindowState.WindowNoState)
         self.window.show()
-        self.window.resize(1361, 771)
+        self.window.resize(1366, 766)
         self.app.processEvents()
-        self.assertEqual(self.window._header_frame.height(), 82)
-        self.assertEqual(self.window.lore.height(), 192)
-        self.window.resize(1361 * 2, 771 * 2)
+        self.assertEqual(self.window._header_frame.height(), 77)
+        self.assertEqual(self.window.lore.height(), 188)
+        self.window.resize(1366 * 2, 766 * 2)
         self.app.processEvents()
-        self.assertEqual(self.window._header_frame.height(), 164)
-        self.assertEqual(self.window.lore.height(), 384)
+        self.assertEqual(self.window._header_frame.height(), 154)
+        self.assertEqual(self.window.lore.height(), 376)
         self.window.close()
 
     def test_steps_view_swaps_with_the_log(self):
