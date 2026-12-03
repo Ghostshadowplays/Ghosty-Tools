@@ -11,11 +11,12 @@ from __future__ import annotations
 
 from datetime import datetime
 import itertools
+import math
 import re
 import sys
 
 from PyQt6.QtCore import QByteArray, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QTimer, Qt, pyqtSignal
-from PyQt6.QtGui import (QColor, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient,
+from PyQt6.QtGui import (QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
                          QTextCharFormat, QTextCursor)
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
@@ -413,19 +414,30 @@ def paint_neon_waves(width, height):
         painter.setBrush(gradient)
         painter.drawEllipse(QPointF(cx, cy), radius, radius)
 
-    def beam(x0, y0, x1, y1, colour_a, colour_b, core, glow_alpha):
-        """A sharp diagonal light beam: a soft halo with a thin bright core, fading at both ends."""
-        line = QLinearGradient(QPointF(x0, y0), QPointF(x1, y1))
-        for width_px, alpha in ((core * 12, glow_alpha // 5), (core * 5, glow_alpha // 2), (core, min(255, glow_alpha + 60))):
-            gradient = QLinearGradient(line)
-            for stop, colour, fade in ((0.0, colour_a, 0.0), (0.25, colour_a, 1.0), (0.6, colour_b, 1.0),
-                                       (1.0, colour_b, 0.0)):
-                c = QColor(colour)
-                c.setAlpha(int(alpha * fade))
-                gradient.setColorAt(stop, c)
-            painter.setPen(QPen(gradient, max(0.6, width_px * unit), cap=Qt.PenCapStyle.FlatCap))
-            painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
-        painter.setPen(Qt.PenStyle.NoPen)
+    # Every beam follows the same path: one shared angle, rising from lower left to upper right.
+    angle = math.radians(-34)
+    direction = QPointF(math.cos(angle), math.sin(angle))
+    normal = QPointF(-direction.y(), direction.x())
+
+    def beam(x0, y0, length, width_px, colour, alpha, inward):
+        """A tapered light beam: widest and brightest at the screen edge, narrowing and fading
+        to nothing as it travels in towards the centre."""
+        step = direction * (length if inward > 0 else -length)
+        start = QPointF(x0, y0)
+        end = start + step
+        for spread, strength in ((3.2, 0.18), (1.6, 0.4), (1.0, 1.0), (0.28, 1.0)):
+            half = normal * (width_px * spread * unit / 2)
+            path = QPainterPath(start + half)
+            path.lineTo(end)
+            path.lineTo(start - half)
+            path.closeSubpath()
+            gradient = QLinearGradient(start, end)
+            c = QColor(255, 255, 255) if spread < 0.5 else QColor(colour)
+            for stop, fade in ((0.0, 1.0), (0.35, 0.55), (1.0, 0.0)):
+                c.setAlpha(int(min(255, alpha * strength * fade)))
+                gradient.setColorAt(stop, QColor(c))
+            painter.setBrush(gradient)
+            painter.drawPath(path)
 
     def streak(cx, cy, length, colour, alpha, thickness=1.2):
         """Subtle horizontal light streak, brightest in the middle."""
@@ -459,15 +471,16 @@ def paint_neon_waves(width, height):
     bloom(w * 0.02, h * 0.97, w * 0.20, violet, 55)
     bloom(w * 0.92, h * 0.96, w * 0.18, cyan, 40)
 
-    # Sharp diagonal beams, lower left to upper right: purple on the left, through blue, to cyan.
-    for x0, y0, x1, y1, a, b, core, alpha in (
-            (w * -0.05, h * 0.78, w * 0.42, h * -0.05, purple, violet, 1.6, 120),
-            (w * 0.02, h * 1.02, w * 0.55, h * 0.10, violet, blue, 1.2, 90),
-            (w * 0.30, h * 1.05, w * 0.92, h * -0.05, blue, cyan, 1.8, 120),
-            (w * 0.48, h * 1.05, w * 1.05, h * 0.18, blue, cyan, 1.1, 85),
-            (w * 0.66, h * 1.05, w * 1.05, h * 0.42, cyan, cyan, 1.5, 110),
-            (w * 0.58, h * 0.40, w * 0.86, h * -0.05, blue, cyan, 0.9, 70)):
-        beam(x0, y0, x1, y1, a, b, core, alpha)
+    # Beams start at the left and right edges and fade out well before the centre (at most ~38% in).
+    # Left edge: purple into violet; right edge: blue into cyan.  Widths vary for depth.
+    for y, length, width_px, colour, alpha in ((0.30, 0.30, 7, purple, 150), (0.46, 0.22, 3, violet, 170),
+                                               (0.60, 0.36, 12, violet, 110), (0.74, 0.18, 2, purple, 190),
+                                               (0.88, 0.27, 5, QColor("#7a5cff"), 140), (1.00, 0.33, 9, purple, 110)):
+        beam(0.0, h * y, w * length, width_px, colour, alpha, inward=1)
+    for y, length, width_px, colour, alpha in ((0.06, 0.34, 10, cyan, 120), (0.20, 0.20, 3, cyan, 180),
+                                               (0.34, 0.30, 6, QColor("#2f8cff"), 150), (0.50, 0.16, 2, cyan, 190),
+                                               (0.62, 0.28, 8, blue, 120), (0.80, 0.22, 4, cyan, 160)):
+        beam(w, h * y, w * length, width_px, colour, alpha, inward=-1)
 
     # Subtle horizontal streaks.
     for cx, cy, length, colour, alpha in ((w * 0.30, h * 0.135, w * 0.40, violet, 40),
@@ -475,11 +488,9 @@ def paint_neon_waves(width, height):
                                           (w * 0.55, h * 0.64, w * 0.30, blue, 26)):
         streak(cx, cy, length, colour, alpha)
 
-    # Concentrated flares where beams meet the frame, away from text.
+    # Concentrated flares at the edges where the beams begin, away from text.
     flare(w * 0.965, h * 0.11, 36 * unit, cyan)
     flare(w * 0.035, h * 0.86, 30 * unit, purple)
-    flare(w * 0.30, h * 0.135, 16 * unit, violet)
-    flare(w * 0.80, h * 0.885, 20 * unit, cyan)
 
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
     vignette = QRadialGradient(QPointF(w / 2, h / 2), max(w, h) * 0.78)
