@@ -22,7 +22,6 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsDropShadowEffe
                              QScrollArea, QSizePolicy, QStackedWidget, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                              QWidget)
 
-from src.gui.icons import tool_icon
 from src.utils.helpers import get_resource_path
 
 PURPLE = "#C586F0"
@@ -225,6 +224,17 @@ QLabel#MaintFooterMid {{ font-family: 'Bahnschrift', 'Segoe UI', sans-serif; fon
 QLabel#MaintFooterRight {{ font-family: 'Bahnschrift SemiCondensed', 'Bahnschrift', 'Arial Narrow', sans-serif;
                            font-size: 19px; font-weight: 400; letter-spacing: 0px; color: {CYAN}; }}
 QPushButton#MaintWinBtn {{ color: {NEON_PURPLE}; font-size: 26px; font-weight: 300; padding: 0 14px; }}
+QFrame#MaintFooterLine {{ border: none; border-radius: 1px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+    stop:0 rgba(177, 76, 255, 0), stop:1 {NEON_PURPLE}); }}
+QFrame#MaintFooterLineR {{ border: none; border-radius: 1px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+    stop:0 {NEON_PURPLE}, stop:1 rgba(177, 76, 255, 0)); }}
+QLabel#MaintBrand {{ font-family: 'Segoe UI Black', 'Arial Black', 'Segoe UI', sans-serif; font-size: 30px;
+                     font-weight: 900; font-style: italic; letter-spacing: 1px; color: {NEON_PURPLE}; }}
+QLabel#MaintByline {{ font-size: 14px; font-weight: 700; color: #ffffff; }}
+QFrame#MaintHeader, QFrame#MaintFooter {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+    stop:0 rgba(14, 4, 30, 235), stop:0.5 rgba(3, 3, 12, 240), stop:1 rgba(2, 10, 28, 235)); }}
+QFrame#MaintWarning {{ border-radius: 10px; }}
+QLabel#MaintWarningText {{ font-size: 13px; font-weight: 600; }}
 QTreeWidget#MaintSteps {{ font-family: 'Segoe UI', 'Inter', sans-serif; font-size: 13px; color: #e6e6f0;
                           background: rgba(3, 4, 14, 150); border: 1px solid rgba(91, 77, 255, 90); }}
 """
@@ -242,10 +252,20 @@ _ICON_PATHS = {
                 '-3.5 3.5c-3.5 0-6.5-7-10-7z"/>',
     "check": '<circle cx="12" cy="12" r="9" fill="currentColor"/><path d="m7.5 12.5 3 3 6-6.5" stroke="#0b0b10"/>',
     "ring": '<circle cx="12" cy="12" r="8.5"/>',
+    "logo": '<path d="M5 20V10a7 7 0 0 1 14 0v10l-3-2-4 3-4-3z"/><path d="M9 10v2m6-2v2"/>',
 }
 
 
+ARTWORK_DIR = "images/maintenance"  # icons cut from the GhostyWare reference render
+
+
 def _icon_pixmap(name, color, size, stroke=1.8):
+    """The reference artwork for ``name`` if it ships with the app, else a drawn line icon."""
+    artwork = QPixmap(get_resource_path(f"{ARTWORK_DIR}/{name}.png"))
+    if not artwork.isNull():
+        scaled = artwork.scaledToHeight(size * 2, Qt.TransformationMode.SmoothTransformation)
+        scaled.setDevicePixelRatio(2)
+        return scaled
     drawing = _ICON_PATHS[name].replace("currentColor", color)
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" '
            f'stroke="{color}" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">{drawing}</svg>')
@@ -262,8 +282,9 @@ def _icon_label(name, color, size, object_name=None):
     label = QLabel()
     if object_name:
         label.setObjectName(object_name)
-    label.setPixmap(_icon_pixmap(name, color, size))
-    label.setFixedSize(size, size)
+    pixmap = _icon_pixmap(name, color, size)
+    label.setPixmap(pixmap)
+    label.setFixedSize(pixmap.deviceIndependentSize().toSize())
     return label
 
 
@@ -310,49 +331,65 @@ class Spinner(QWidget):
 
 
 def paint_neon_waves(width, height):
-    """Render the reference backdrop to a pixmap: near-black navy, a purple haze on the left,
-    cyan and blue light on the right, and soft diagonal light bands sweeping up to the right.
+    """Render the reference backdrop to a pixmap.
 
-    Drawn once per window size and cached, so it costs nothing while maintenance runs.
+    Like the render: almost black, a violet haze behind the ghost, deep-blue light on the
+    right with glassy diagonal sheens, and a violet glow low on the left.  Drawn once per
+    window size and cached, so it costs nothing while maintenance runs.
     """
     pixmap = QPixmap(max(1, width), max(1, height))
-    pixmap.fill(QColor("#03040c"))
+    pixmap.fill(QColor("#020308"))
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     w, h = float(width), float(height)
-    base = QLinearGradient(QPointF(0, 0), QPointF(w, h))
-    base.setColorAt(0.0, QColor("#0a0620"))
-    base.setColorAt(0.5, QColor("#04050f"))
-    base.setColorAt(1.0, QColor("#030a1c"))
+    base = QLinearGradient(QPointF(0, 0), QPointF(w, 0))
+    base.setColorAt(0.0, QColor("#07031a"))
+    base.setColorAt(0.35, QColor("#03030d"))
+    base.setColorAt(0.70, QColor("#020510"))
+    base.setColorAt(1.0, QColor("#03122e"))
     painter.fillRect(QRectF(0, 0, w, h), base)
-    for cx, cy, radius, color in ((w * 0.16, h * 0.45, w * 0.32, QColor(150, 50, 255, 120)),   # behind the ghost
-                                  (w * 0.05, h * 0.95, w * 0.35, QColor(170, 60, 255, 90)),
-                                  (w * 0.98, h * 0.02, w * 0.40, QColor(30, 120, 255, 110)),
-                                  (w * 1.00, h * 0.55, w * 0.30, QColor(0, 170, 255, 70)),
-                                  (w * 0.75, h * 1.00, w * 0.35, QColor(0, 200, 255, 60))):
-        glow = QRadialGradient(QPointF(cx, cy), radius)
-        glow.setColorAt(0.0, color)
-        glow.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.fillRect(QRectF(0, 0, w, h), glow)
+
+    def glow(cx, cy, rx, ry, colour):
+        gradient = QRadialGradient(QPointF(0, 0), 1.0)
+        gradient.setColorAt(0.0, colour)
+        faded = QColor(colour)
+        faded.setAlpha(colour.alpha() // 3)
+        gradient.setColorAt(0.45, faded)
+        gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
+        painter.save()
+        painter.translate(cx, cy)
+        painter.scale(rx, ry)
+        painter.fillRect(QRectF(-1, -1, 2, 2), gradient)
+        painter.restore()
+
+    glow(w * 0.16, h * 0.42, w * 0.22, h * 0.40, QColor(120, 40, 255, 150))   # behind the ghost
+    glow(w * 0.12, h * 0.70, w * 0.18, h * 0.10, QColor(0, 120, 255, 70))     # cool floor under the ghost
+    glow(w * 0.02, h * 0.92, w * 0.25, h * 0.25, QColor(160, 50, 255, 110))   # violet, lower left
+    glow(w * 0.97, h * 0.10, w * 0.30, h * 0.35, QColor(10, 90, 255, 140))    # deep blue, upper right
+    glow(w * 0.99, h * 0.60, w * 0.12, h * 0.45, QColor(0, 150, 255, 90))     # blue along the right edge
+    glow(w * 0.70, h * 0.98, w * 0.30, h * 0.12, QColor(0, 160, 255, 60))     # cyan, bottom
     painter.setPen(Qt.PenStyle.NoPen)
-    # Diagonal light bands (lower left to upper right), brighter towards the right like the render.
-    bands = [(0.30, 0.06, 18), (0.42, 0.10, 26), (0.55, 0.05, 34), (0.63, 0.12, 30), (0.78, 0.07, 40),
-             (0.88, 0.10, 34), (0.97, 0.05, 28)]
-    for position, thickness, alpha in bands:
+    # Glassy diagonal sheens, concentrated on the right half as in the render.
+    for position, thickness, alpha, tint in ((0.58, 0.035, 26, (60, 90, 255)), (0.66, 0.09, 20, (30, 110, 255)),
+                                             (0.80, 0.05, 34, (20, 130, 255)), (0.88, 0.12, 22, (20, 120, 255)),
+                                             (0.97, 0.06, 40, (0, 160, 255)), (0.36, 0.05, 14, (110, 60, 255))):
         x0, band = position * w, thickness * w
+        slant = h * 0.75
         path = QPainterPath(QPointF(x0, 0))
         path.lineTo(QPointF(x0 + band, 0))
-        path.lineTo(QPointF(x0 + band - h * 0.9, h))
-        path.lineTo(QPointF(x0 - h * 0.9, h))
+        path.lineTo(QPointF(x0 + band - slant, h))
+        path.lineTo(QPointF(x0 - slant, h))
         path.closeSubpath()
         light = QLinearGradient(QPointF(x0, 0), QPointF(x0 + band, 0))
-        tint = QColor(40, 110, 255) if position > 0.5 else QColor(120, 70, 255)
-        for stop, a in ((0.0, 0), (0.15, alpha), (0.5, alpha // 2), (1.0, 0)):
-            c = QColor(tint)
-            c.setAlpha(a)
-            light.setColorAt(stop, c)
+        for stop, a in ((0.0, 0), (0.08, alpha), (0.6, alpha // 3), (1.0, 0)):
+            light.setColorAt(stop, QColor(*tint, a))
         painter.setBrush(light)
         painter.drawPath(path)
+    # A soft vignette keeps the edges dark so the neon frames read clearly.
+    vignette = QRadialGradient(QPointF(w / 2, h / 2), max(w, h) * 0.75)
+    vignette.setColorAt(0.6, QColor(0, 0, 0, 0))
+    vignette.setColorAt(1.0, QColor(0, 0, 0, 110))
+    painter.fillRect(QRectF(0, 0, w, h), vignette)
     painter.end()
     return pixmap
 
@@ -412,7 +449,7 @@ class LorePanel(QFrame):
         layout.addWidget(left_divider)
         book = QLabel()
         book.setObjectName("MaintBook")
-        book.setPixmap(_icon_pixmap("book", PURPLE, 72, stroke=1.4))
+        book.setPixmap(_icon_pixmap("book", PURPLE, 64, stroke=1.4))
         book.setFixedWidth(120)
         book.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(book)
@@ -602,14 +639,12 @@ class MaintenanceWindow(QDialog):
         layout.setContentsMargins(22, 10, 16, 10)
         layout.setSpacing(16)
         # Brand mark: the app's ghost line icon.  The mascot artwork itself is shown only once.
-        icon = QLabel()
-        icon.setObjectName("MaintHeaderLogo")
-        icon.setPixmap(tool_icon("ghost", PURPLE, 40).pixmap(40, 40))
-        layout.addWidget(icon)
+        layout.addWidget(_icon_label("logo", PURPLE, 46, "MaintHeaderLogo"))
         brand = QVBoxLayout()
         brand.setSpacing(0)
-        name = QLabel("GHOSTY TOOLS")
+        name = QLabel(f"GHOSTY <span style='color:{CYAN}'>TOOLS</span>")
         name.setObjectName("MaintBrand")
+        name.setTextFormat(Qt.TextFormat.RichText)
         by = QLabel("by Ghostshadow")
         by.setObjectName("MaintByline")
         by.setAlignment(Qt.AlignmentFlag.AlignRight)
@@ -620,7 +655,7 @@ class MaintenanceWindow(QDialog):
         divider.setObjectName("MaintDivider")
         divider.setFixedHeight(40)
         layout.addWidget(divider)
-        layout.addWidget(_icon_label("gear", PURPLE, 36, "MaintGear"))
+        layout.addWidget(_icon_label("gear", PURPLE, 44, "MaintGear"))
         title = QVBoxLayout()
         title.setSpacing(0)
         section = QLabel("FULL SYSTEM MAINTENANCE")
@@ -742,7 +777,7 @@ class MaintenanceWindow(QDialog):
         footer.setObjectName("MaintFooter")
         layout = QHBoxLayout(footer)
         layout.setContentsMargins(28, 10, 28, 10)
-        layout.addWidget(_icon_label("shield", PURPLE, 26))
+        layout.addWidget(_icon_label("shield", PURPLE, 34))
         layout.addSpacing(10)
         left = QLabel("GHOSTY TOOLS  |  SECURITY DIVISION")
         left.setObjectName("MaintFooterLeft")
@@ -752,12 +787,26 @@ class MaintenanceWindow(QDialog):
         right = QLabel("MORE THAN JUST TOOLS...")
         right.setObjectName("MaintFooterRight")
         right.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(left, 1)
-        layout.addWidget(mid, 1)
-        layout.addWidget(right, 1)
+        layout.addWidget(left)
+        layout.addSpacing(20)
+        layout.addWidget(self._footer_line(reverse=False), 1)
+        layout.addSpacing(20)
+        layout.addWidget(mid)
+        layout.addSpacing(20)
+        layout.addWidget(self._footer_line(reverse=True), 1)
+        layout.addSpacing(20)
+        layout.addWidget(right)
         layout.addSpacing(10)
-        layout.addWidget(_icon_label("infinity", CYAN, 32))
+        layout.addWidget(_icon_label("infinity", CYAN, 28))
         return footer
+
+    @staticmethod
+    def _footer_line(reverse):
+        line = QFrame()
+        line.setObjectName("MaintFooterLineR" if reverse else "MaintFooterLine")
+        line.setFixedHeight(3)
+        line.setMinimumWidth(40)
+        return line
 
     def _set_hero(self, title_html, subtitle):
         self.hero_title.setText(title_html)
@@ -948,7 +997,7 @@ class MaintenanceWindow(QDialog):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 14, 18, 14)
         top = QHBoxLayout()
-        top.addWidget(_icon_label("log", CYAN, 26))
+        top.addWidget(_icon_label("log", CYAN, 28))
         top.addSpacing(6)
         label = QLabel("Maintenance Activity Log")
         label.setObjectName("MaintSection")
