@@ -138,6 +138,19 @@ class MaintenanceWindowTests(unittest.TestCase):
         self.window.close_button.click()
         self.assertFalse(self.window.isVisible())
 
+    def test_neon_wave_backdrop_is_cached_per_size(self):
+        from src.gui.maintenance_window import paint_neon_waves
+        pixmap = paint_neon_waves(320, 200)
+        self.assertEqual((pixmap.width(), pixmap.height()), (320, 200))
+        from PyQt6.QtCore import Qt as QtNS
+        self.window.setWindowState(QtNS.WindowState.WindowNoState)
+        self.window.resize(1000, 700)
+        self.window.show()
+        self.app.processEvents()
+        self.window.grab()
+        self.assertEqual(self.window._backdrop_size, (self.window.width(), self.window.height()))
+        self.window.close()
+
     def test_lore_tag_shows_story_heading(self):
         self.assertEqual(self.window.lore.tag.text(), "THE STORY BEHIND GHOSTYWARE")
 

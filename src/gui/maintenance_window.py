@@ -13,8 +13,9 @@ from datetime import datetime
 import itertools
 import sys
 
-from PyQt6.QtCore import QByteArray, QEasingCurve, QPropertyAnimation, QRectF, QTimer, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap, QTextCharFormat, QTextCursor
+from PyQt6.QtCore import QByteArray, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QTimer, Qt, pyqtSignal
+from PyQt6.QtGui import (QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
+                         QTextCharFormat, QTextCursor)
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
                              QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton,
@@ -27,7 +28,8 @@ from src.utils.helpers import get_resource_path
 PURPLE = "#C586F0"
 CYAN = "#00C8FF"
 NEON_PURPLE = "#B14CFF"
-MASCOT_PATH = "images/ghostmascot.png"
+MASCOT_PATH = "images/maintenance_ghost.png"  # the ghost from the GhostyWare render, soft-edged
+FALLBACK_MASCOT_PATH = "images/ghostmascot.png"
 
 # Shown above everything while maintenance runs.  Interrupting DISM/SFC/CHKDSK or
 # a package upgrade part-way can leave system files half-repaired, so say so plainly.
@@ -262,6 +264,45 @@ class Spinner(QWidget):
             painter.setPen(QPen(self.color, 2.8, cap=Qt.PenCapStyle.RoundCap))
             painter.drawArc(rect, -self.angle * 16, 270 * 16)
         painter.end()
+
+
+def paint_neon_waves(width, height):
+    """Render the neon wave backdrop (dark navy, glowing purple-to-cyan ribbons) to a pixmap.
+
+    Drawn once per window size and cached, so it costs nothing while maintenance runs.
+    """
+    pixmap = QPixmap(max(1, width), max(1, height))
+    pixmap.fill(QColor("#05040f"))
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    w, h = float(width), float(height)
+    base = QRadialGradient(QPointF(w * 0.18, h * 0.42), max(w, h) * 0.9)
+    base.setColorAt(0.0, QColor("#1c0b40"))
+    base.setColorAt(0.45, QColor("#0a0822"))
+    base.setColorAt(1.0, QColor("#04030c"))
+    painter.fillRect(QRectF(0, 0, w, h), base)
+    for cx, cy, radius, color in ((w * 0.95, h * 0.05, w * 0.45, QColor(0, 140, 255, 90)),
+                                  (w * 0.02, h * 0.98, w * 0.40, QColor(150, 60, 255, 85)),
+                                  (w * 0.98, h * 0.95, w * 0.35, QColor(0, 200, 255, 60))):
+        glow = QRadialGradient(QPointF(cx, cy), radius)
+        glow.setColorAt(0.0, color)
+        glow.setColorAt(1.0, QColor(0, 0, 0, 0))
+        painter.fillRect(QRectF(0, 0, w, h), glow)
+    # Ribbons sweep from the lower left to the upper right, like the reference render.
+    ribbons = [(0.78, 0.30, 0.10), (0.86, 0.36, 0.16), (0.95, 0.44, 0.06), (0.62, 0.18, 0.20), (1.02, 0.55, 0.12)]
+    for start, end, bend in ribbons:
+        path = QPainterPath(QPointF(-0.05 * w, start * h))
+        path.cubicTo(QPointF(0.30 * w, (start - bend) * h), QPointF(0.60 * w, (end + bend * 2) * h),
+                     QPointF(1.05 * w, (end - 0.25) * h))
+        # Several passes, wide and faint to thin and bright, give the neon glow.
+        for width_px, alpha in ((22, 10), (12, 22), (6, 45), (2.2, 150)):
+            pen_gradient = QLinearGradient(QPointF(0, 0), QPointF(w, 0))
+            for stop, (r, g, b) in ((0.0, (170, 70, 255)), (0.55, (120, 90, 255)), (1.0, (0, 200, 255))):
+                pen_gradient.setColorAt(stop, QColor(r, g, b, alpha))
+            painter.setPen(QPen(pen_gradient, width_px, cap=Qt.PenCapStyle.RoundCap))
+            painter.drawPath(path)
+    painter.end()
+    return pixmap
 
 
 def _glow(widget, color, radius=28):
@@ -582,7 +623,7 @@ class MaintenanceWindow(QDialog):
 
     # The ghost sits in the middle of a large transparent canvas; crop to it (plus room
     # for the glow) so scaling makes the ghost itself bigger rather than the empty margin.
-    MASCOT_CROP = (380, 140, 730, 800)  # keep in step with src.gui.dashboard.MASCOT_CROP
+    MASCOT_CROP = (380, 140, 730, 800)  # ghost area of the original ghostmascot.png
 
     def _mascot(self):
         self.mascot = QLabel()
@@ -591,12 +632,14 @@ class MaintenanceWindow(QDialog):
         self.mascot.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.mascot.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         self._mascot_source = QPixmap(get_resource_path(MASCOT_PATH))
-        if not self._mascot_source.isNull():
+        if self._mascot_source.isNull():
+            # Older installs without the new artwork: use the original mascot, cropped to the ghost.
+            self._mascot_source = QPixmap(get_resource_path(FALLBACK_MASCOT_PATH))
             x, y, w, h = self.MASCOT_CROP
             if self._mascot_source.width() >= x + w and self._mascot_source.height() >= y + h:
                 self._mascot_source = self._mascot_source.copy(x, y, w, h)
+        if not self._mascot_source.isNull():
             self._scale_mascot()
-            _glow(self.mascot, NEON_PURPLE, 60)
         return self.mascot
 
     def _scale_mascot(self):
@@ -1054,6 +1097,15 @@ class MaintenanceWindow(QDialog):
         self.wizard_timer.stop()
         self._keep_awake(False)
         super().closeEvent(event)
+
+    def paintEvent(self, event):  # noqa: N802 - Qt API
+        size = (self.width(), self.height())
+        if getattr(self, "_backdrop_size", None) != size:
+            self._backdrop = paint_neon_waves(*size)
+            self._backdrop_size = size
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, self._backdrop)
+        painter.end()
 
     def keyPressEvent(self, event):  # noqa: N802 - Qt API
         # Escape would hide the dialog without warning; while a repair runs, ignore it.
