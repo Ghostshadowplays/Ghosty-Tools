@@ -184,6 +184,49 @@ QLabel#MaintFooterMid {{ color: #c77dff; font-size: 12px; letter-spacing: 6px; }
 QScrollArea#MaintScroll, QScrollArea#MaintScroll > QWidget, QWidget#MaintBody {{ background: transparent; }}
 QPlainTextEdit#MaintLog {{ font-family: 'Segoe UI', 'Inter', sans-serif; font-size: 12px; }}
 QLabel#MaintFooterRight {{ color: {CYAN}; font-size: 12px; font-weight: 700; letter-spacing: 1px; }}
+/* Reference layer: fonts and neon outlines.  The soft glow around each box is painted by the
+   window itself (see MaintenanceWindow.paintEvent); QSS draws the crisp 2px gradient line. */
+QWidget {{ font-family: 'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif; }}
+QLabel#MaintBrand {{ font-family: 'Segoe UI Black', 'Segoe UI', sans-serif; font-size: 26px; font-weight: 900;
+                     font-style: italic; letter-spacing: 1px; color: {NEON_PURPLE}; }}
+QLabel#MaintByline {{ font-size: 13px; font-weight: 700; color: #ffffff; }}
+QLabel#MaintTitle {{ font-family: 'Segoe UI', sans-serif; font-size: 20px; font-weight: 800; letter-spacing: 0px;
+                     color: {NEON_PURPLE}; }}
+QLabel#MaintSubtle {{ color: #e6e6f0; font-size: 14px; }}
+QLabel#MaintHero {{ font-family: 'Segoe UI', sans-serif; font-size: 40px; font-weight: 800; color: #ffffff; }}
+QLabel#MaintHeroSub {{ font-size: 21px; font-weight: 700; font-style: italic; color: {CYAN}; }}
+QLabel#MaintCardTitle {{ color: {NEON_PURPLE}; font-size: 17px; font-weight: 600; }}
+QLabel#MaintCurrent {{ color: #ffffff; font-size: 18px; font-weight: 600; }}
+QLabel#MaintPercent {{ color: {CYAN}; font-size: 48px; font-weight: 800; }}
+QLabel#MaintCountName {{ color: #e6e6f0; font-size: 16px; }}
+QLabel#MaintCountValue {{ font-size: 16px; font-weight: 700; }}
+QLabel#MaintSection {{ color: {CYAN}; font-size: 18px; font-weight: 700; }}
+QPlainTextEdit#MaintLog {{ font-family: 'Segoe UI', 'Inter', sans-serif; font-size: 14px; color: #e6e6f0;
+                           background: transparent; border: none; border-top: 1px solid rgba(0, 200, 255, 70); }}
+QLabel#MaintLoreTag {{ color: {NEON_PURPLE}; font-size: 19px; font-weight: 800; }}
+QLabel#MaintLoreTitle {{ color: #ffffff; font-size: 24px; font-weight: 800; }}
+QLabel#MaintLoreBody {{ color: #f0f0f8; font-size: 15px; }}
+QLabel#MaintMotto {{ color: {CYAN}; font-size: 18px; font-weight: 800; letter-spacing: 1px; }}
+QFrame#MaintHeader, QFrame#MaintFooter {{ background: rgba(4, 5, 16, 200); border: 2px solid qlineargradient(
+    x1:0, y1:0, x2:1, y2:0, stop:0 {NEON_PURPLE}, stop:0.5 #5b4dff, stop:1 {CYAN}); border-radius: 16px; }}
+QFrame#MaintPanel {{ background-color: rgba(6, 7, 22, 205); border-radius: 16px; border: 2px solid qlineargradient(
+    x1:0, y1:0, x2:1, y2:1, stop:0 {NEON_PURPLE}, stop:1 #3d7bff); }}
+QFrame#MaintGlowPanel {{ background-color: rgba(6, 7, 22, 205); border-radius: 16px; border: 2px solid qlineargradient(
+    x1:0, y1:0, x2:1, y2:1, stop:0 #3d7bff, stop:1 {CYAN}); }}
+QFrame#MaintLore {{ background-color: rgba(6, 7, 22, 215); border-radius: 18px; border: 3px solid qlineargradient(
+    x1:0, y1:0, x2:1, y2:0, stop:0 {NEON_PURPLE}, stop:0.5 #6a5cff, stop:1 {CYAN}); }}
+QFrame#MaintLoreInner {{ background: transparent; border: 1px solid rgba(197, 134, 240, 90); border-radius: 12px; }}
+QFrame#MaintDivider {{ background: rgba(197, 134, 240, 160); max-width: 2px; min-width: 2px; }}
+QPushButton#MaintLoreNav {{ font-size: 46px; font-weight: 900; color: {NEON_PURPLE}; }}
+QLabel#MaintFooterLeft {{ font-family: 'Bahnschrift SemiCondensed', 'Bahnschrift', 'Arial Narrow', sans-serif;
+                          font-size: 19px; font-weight: 400; letter-spacing: 0px; color: #c77dff; }}
+QLabel#MaintFooterMid {{ font-family: 'Bahnschrift', 'Segoe UI', sans-serif; font-size: 16px; letter-spacing: 9px;
+                         color: #c77dff; }}
+QLabel#MaintFooterRight {{ font-family: 'Bahnschrift SemiCondensed', 'Bahnschrift', 'Arial Narrow', sans-serif;
+                           font-size: 19px; font-weight: 400; letter-spacing: 0px; color: {CYAN}; }}
+QPushButton#MaintWinBtn {{ color: {NEON_PURPLE}; font-size: 26px; font-weight: 300; padding: 0 14px; }}
+QTreeWidget#MaintSteps {{ font-family: 'Segoe UI', 'Inter', sans-serif; font-size: 13px; color: #e6e6f0;
+                          background: rgba(3, 4, 14, 150); border: 1px solid rgba(91, 77, 255, 90); }}
 """
 
 
@@ -267,42 +310,64 @@ class Spinner(QWidget):
 
 
 def paint_neon_waves(width, height):
-    """Render the neon wave backdrop (dark navy, glowing purple-to-cyan ribbons) to a pixmap.
+    """Render the reference backdrop to a pixmap: near-black navy, a purple haze on the left,
+    cyan and blue light on the right, and soft diagonal light bands sweeping up to the right.
 
     Drawn once per window size and cached, so it costs nothing while maintenance runs.
     """
     pixmap = QPixmap(max(1, width), max(1, height))
-    pixmap.fill(QColor("#05040f"))
+    pixmap.fill(QColor("#03040c"))
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     w, h = float(width), float(height)
-    base = QRadialGradient(QPointF(w * 0.18, h * 0.42), max(w, h) * 0.9)
-    base.setColorAt(0.0, QColor("#1c0b40"))
-    base.setColorAt(0.45, QColor("#0a0822"))
-    base.setColorAt(1.0, QColor("#04030c"))
+    base = QLinearGradient(QPointF(0, 0), QPointF(w, h))
+    base.setColorAt(0.0, QColor("#0a0620"))
+    base.setColorAt(0.5, QColor("#04050f"))
+    base.setColorAt(1.0, QColor("#030a1c"))
     painter.fillRect(QRectF(0, 0, w, h), base)
-    for cx, cy, radius, color in ((w * 0.95, h * 0.05, w * 0.45, QColor(0, 140, 255, 90)),
-                                  (w * 0.02, h * 0.98, w * 0.40, QColor(150, 60, 255, 85)),
-                                  (w * 0.98, h * 0.95, w * 0.35, QColor(0, 200, 255, 60))):
+    for cx, cy, radius, color in ((w * 0.16, h * 0.45, w * 0.32, QColor(150, 50, 255, 120)),   # behind the ghost
+                                  (w * 0.05, h * 0.95, w * 0.35, QColor(170, 60, 255, 90)),
+                                  (w * 0.98, h * 0.02, w * 0.40, QColor(30, 120, 255, 110)),
+                                  (w * 1.00, h * 0.55, w * 0.30, QColor(0, 170, 255, 70)),
+                                  (w * 0.75, h * 1.00, w * 0.35, QColor(0, 200, 255, 60))):
         glow = QRadialGradient(QPointF(cx, cy), radius)
         glow.setColorAt(0.0, color)
         glow.setColorAt(1.0, QColor(0, 0, 0, 0))
         painter.fillRect(QRectF(0, 0, w, h), glow)
-    # Ribbons sweep from the lower left to the upper right, like the reference render.
-    ribbons = [(0.78, 0.30, 0.10), (0.86, 0.36, 0.16), (0.95, 0.44, 0.06), (0.62, 0.18, 0.20), (1.02, 0.55, 0.12)]
-    for start, end, bend in ribbons:
-        path = QPainterPath(QPointF(-0.05 * w, start * h))
-        path.cubicTo(QPointF(0.30 * w, (start - bend) * h), QPointF(0.60 * w, (end + bend * 2) * h),
-                     QPointF(1.05 * w, (end - 0.25) * h))
-        # Several passes, wide and faint to thin and bright, give the neon glow.
-        for width_px, alpha in ((22, 10), (12, 22), (6, 45), (2.2, 150)):
-            pen_gradient = QLinearGradient(QPointF(0, 0), QPointF(w, 0))
-            for stop, (r, g, b) in ((0.0, (170, 70, 255)), (0.55, (120, 90, 255)), (1.0, (0, 200, 255))):
-                pen_gradient.setColorAt(stop, QColor(r, g, b, alpha))
-            painter.setPen(QPen(pen_gradient, width_px, cap=Qt.PenCapStyle.RoundCap))
-            painter.drawPath(path)
+    painter.setPen(Qt.PenStyle.NoPen)
+    # Diagonal light bands (lower left to upper right), brighter towards the right like the render.
+    bands = [(0.30, 0.06, 18), (0.42, 0.10, 26), (0.55, 0.05, 34), (0.63, 0.12, 30), (0.78, 0.07, 40),
+             (0.88, 0.10, 34), (0.97, 0.05, 28)]
+    for position, thickness, alpha in bands:
+        x0, band = position * w, thickness * w
+        path = QPainterPath(QPointF(x0, 0))
+        path.lineTo(QPointF(x0 + band, 0))
+        path.lineTo(QPointF(x0 + band - h * 0.9, h))
+        path.lineTo(QPointF(x0 - h * 0.9, h))
+        path.closeSubpath()
+        light = QLinearGradient(QPointF(x0, 0), QPointF(x0 + band, 0))
+        tint = QColor(40, 110, 255) if position > 0.5 else QColor(120, 70, 255)
+        for stop, a in ((0.0, 0), (0.15, alpha), (0.5, alpha // 2), (1.0, 0)):
+            c = QColor(tint)
+            c.setAlpha(a)
+            light.setColorAt(stop, c)
+        painter.setBrush(light)
+        painter.drawPath(path)
     painter.end()
     return pixmap
+
+
+def draw_neon_frame(painter, rect, radius, start=NEON_PURPLE, end=CYAN, strength=1.0):
+    """Soft neon glow around a rounded box: wide faint strokes narrowing to a bright edge."""
+    gradient = QLinearGradient(rect.topLeft(), rect.topRight())
+    for width_px, alpha in ((18, 14), (11, 26), (6, 50), (3, 110)):
+        for stop, colour in ((0.0, start), (1.0, end)):
+            c = QColor(colour)
+            c.setAlpha(int(alpha * strength))
+            gradient.setColorAt(stop, c)
+        painter.setPen(QPen(gradient, width_px))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect, radius, radius)
 
 
 def _glow(widget, color, radius=28):
@@ -342,6 +407,9 @@ class LorePanel(QFrame):
             button.setAccessibleName("Previous story" if step < 0 else "Next story")
             button.clicked.connect(lambda _=False, s=step: self.navigate(s))
         layout.addWidget(self.prev_button)
+        left_divider = QFrame()
+        left_divider.setObjectName("MaintDivider")
+        layout.addWidget(left_divider)
         book = QLabel()
         book.setObjectName("MaintBook")
         book.setPixmap(_icon_pixmap("book", PURPLE, 72, stroke=1.4))
@@ -370,6 +438,9 @@ class LorePanel(QFrame):
         motto.setAlignment(Qt.AlignmentFlag.AlignCenter)
         content.addWidget(motto)
         layout.addWidget(self.content, 1)
+        right_divider = QFrame()
+        right_divider.setObjectName("MaintDivider")
+        layout.addWidget(right_divider)
         layout.addWidget(self.next_button)
         # Title and body share one opacity effect so they transition together.
         self.effect = QGraphicsOpacityEffect(self.content)
@@ -465,19 +536,19 @@ class MaintenanceWindow(QDialog):
         self._drag_offset = None
         self._current_block = None
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        outer.setContentsMargins(14, 14, 14, 14)
+        outer.setSpacing(10)
         outer.addWidget(self._header())
         outer.addWidget(self._warning_banner())
-        scroll = QScrollArea()
+        scroll = self.scroll = QScrollArea()
         scroll.setObjectName("MaintScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         body = QWidget()
         body.setObjectName("MaintBody")
         self.body_layout = QVBoxLayout(body)
-        self.body_layout.setContentsMargins(28, 18, 28, 18)
-        self.body_layout.setSpacing(18)
+        self.body_layout.setContentsMargins(18, 12, 18, 12)
+        self.body_layout.setSpacing(14)
         content_row = QHBoxLayout()
         content_row.setSpacing(24)
         content_row.addWidget(self._mascot(), 0, Qt.AlignmentFlag.AlignVCenter)
@@ -511,6 +582,11 @@ class MaintenanceWindow(QDialog):
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
         outer.addWidget(self._footer())
+        # The glow is painted by the window, so repaint it whenever a box moves or resizes.
+        self.scroll.verticalScrollBar().valueChanged.connect(self.update)
+        self.stack.currentChanged.connect(lambda _index: self.update())
+        for watched in (self.stack, self._log_frame, self.lore):
+            watched.installEventFilter(self)
         self._set_hero("Meet the <span style='color:%s'>Ghosty Wizard</span>" % PURPLE,
                        "Choose what the wizard should look after today.")
         self.wizard_timer = QTimer(self)
@@ -523,7 +599,7 @@ class MaintenanceWindow(QDialog):
         header = QFrame()
         header.setObjectName("MaintHeader")
         layout = QHBoxLayout(header)
-        layout.setContentsMargins(22, 12, 16, 12)
+        layout.setContentsMargins(22, 10, 16, 10)
         layout.setSpacing(16)
         # Brand mark: the app's ghost line icon.  The mascot artwork itself is shown only once.
         icon = QLabel()
@@ -573,7 +649,11 @@ class MaintenanceWindow(QDialog):
         return header
 
     def eventFilter(self, obj, event):  # noqa: N802 - Qt API
-        """Drag the frameless window by its header when it is not full screen."""
+        """Drag the frameless window by its header; repaint glows when boxes move."""
+        if obj in (getattr(self, "stack", None), getattr(self, "_log_frame", None), getattr(self, "lore", None)):
+            if event.type() in (event.Type.Move, event.Type.Resize, event.Type.Show, event.Type.Hide):
+                self.update()
+            return False
         if obj is getattr(self, "_header_frame", None) and not (self.isFullScreen() or self.isMaximized()):
             kind = event.type()
             if kind == event.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
@@ -594,7 +674,7 @@ class MaintenanceWindow(QDialog):
         self.warning_banner = QFrame()
         self.warning_banner.setObjectName("MaintWarning")
         wrap = QHBoxLayout()
-        wrap.setContentsMargins(28, 14, 28, 0)
+        wrap.setContentsMargins(18, 14, 18, 0)
         layout = QHBoxLayout(self.warning_banner)
         layout.setContentsMargins(16, 10, 16, 10)
         layout.setSpacing(14)
@@ -647,7 +727,7 @@ class MaintenanceWindow(QDialog):
         if getattr(self, "_mascot_source", None) is None or self._mascot_source.isNull():
             return
         width = max(300, min(620, int(self.width() * 0.32)))
-        height = max(330, min(680, int(self.height() * 0.58)))
+        height = max(300, min(560, int(self.height() * 0.46)))
         scaled = self._mascot_source.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
                                             Qt.TransformationMode.SmoothTransformation)
         self.mascot.setPixmap(scaled)
@@ -658,7 +738,7 @@ class MaintenanceWindow(QDialog):
         self._scale_mascot()
 
     def _footer(self):
-        footer = QFrame()
+        footer = self._footer_frame = QFrame()
         footer.setObjectName("MaintFooter")
         layout = QHBoxLayout(footer)
         layout.setContentsMargins(28, 10, 28, 10)
@@ -863,7 +943,7 @@ class MaintenanceWindow(QDialog):
         return page
 
     def _log_panel(self):
-        panel = QFrame()
+        panel = self._log_frame = QFrame()
         panel.setObjectName("MaintGlowPanel")
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 14, 18, 14)
@@ -1105,7 +1185,38 @@ class MaintenanceWindow(QDialog):
             self._backdrop_size = size
         painter = QPainter(self)
         painter.drawPixmap(0, 0, self._backdrop)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # Outer window frame and the boxed main area, like the reference.
+        draw_neon_frame(painter, QRectF(self.rect()).adjusted(4, 4, -4, -4), 22, NEON_PURPLE, "#2f8cff", 0.9)
+        header, footer = self._header_frame, self._footer_frame
+        main = QRectF(4, header.geometry().bottom() + 5, self.width() - 8,
+                      footer.geometry().top() - header.geometry().bottom() - 10).adjusted(10, 0, -10, 0)
+        draw_neon_frame(painter, main, 18, NEON_PURPLE, CYAN, 0.8)
+        for frame in (header, footer):
+            draw_neon_frame(painter, QRectF(frame.geometry()).adjusted(1, 1, -1, -1), 16, NEON_PURPLE, CYAN)
+        # Glow around the cards inside the scroll area (clipped to what is visible).
+        viewport = self.scroll.viewport()
+        clip = QRectF(QPointF(viewport.mapTo(self, viewport.rect().topLeft())), viewport.size().toSizeF())
+        painter.setClipRect(clip.adjusted(-20, -20, 20, 20))
+        for panel, start, end, radius in self._glow_panels():
+            top_left = panel.mapTo(self, panel.rect().topLeft())
+            rect = QRectF(top_left.x(), top_left.y(), panel.width(), panel.height()).adjusted(1, 1, -1, -1)
+            draw_neon_frame(painter, rect, radius, start, end)
+            if panel is self.lore:  # the lore box has a second, inner outline in the reference
+                painter.setPen(QPen(QColor(197, 134, 240, 80), 1))
+                painter.drawRoundedRect(rect.adjusted(10, 10, -10, -10), 12, 12)
         painter.end()
+
+    def _glow_panels(self):
+        panels = []
+        page = self.stack.currentWidget()
+        if page is not None and page.isVisible():
+            panels.append((page, NEON_PURPLE, "#3d7bff", 16))
+        if self._log_frame.isVisible():
+            panels.append((self._log_frame, "#3d7bff", CYAN, 16))
+        if self.lore.isVisible():
+            panels.append((self.lore, NEON_PURPLE, CYAN, 18))
+        return panels
 
     def keyPressEvent(self, event):  # noqa: N802 - Qt API
         # Escape would hide the dialog without warning; while a repair runs, ignore it.
