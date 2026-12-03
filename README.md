@@ -14,17 +14,16 @@ Official Website: [ghostyware.com](https://ghostyware.com)
 Ghosty Tools is a high-performance, modular utility designed to secure and optimize your Windows, Linux, and macOS environments. Built with a focus on **Security First**, it combines system maintenance, security auditing, and professional-grade password management into a single, sleek interface.
 
 <!-- whats-new:start -->
-## 🆕 What's New in v8.0.17
+## 🆕 What's New in v8.0.18
 
 ### What's Changed
-* Bump actions/checkout from 5 to 7 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/79
-* Bump actions/setup-python from 6 to 7 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/80
-* Update pyotp requirement from >=2.12.1 to >=2.12.2 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/78
+* Feature/roadmap recovery security maintenance by @Ghostshadowplays in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/83
+* Feature/roadmap recovery security maintenance by @Ghostshadowplays in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/84
 
 
-**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.16...v8.0.17
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.17...v8.0.18
 
-[Release details](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.17) · [Release history](CHANGELOG.md)
+[Release details](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.18) · [Release history](CHANGELOG.md)
 <!-- whats-new:end -->
 
 ## ✨ Features
