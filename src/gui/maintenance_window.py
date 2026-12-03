@@ -15,7 +15,7 @@ import re
 import sys
 
 from PyQt6.QtCore import QByteArray, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QTimer, Qt, pyqtSignal
-from PyQt6.QtGui import (QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient,
+from PyQt6.QtGui import (QColor, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient,
                          QTextCharFormat, QTextCursor)
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
@@ -377,64 +377,114 @@ class Spinner(QWidget):
 
 
 def paint_neon_waves(width, height):
-    """Render the reference backdrop to a pixmap.
+    """Render the premium backdrop to a pixmap: deep black/navy space lit by sharp diagonal
+    purple and cyan beams, concentrated lens flares with soft bloom, and faint horizontal streaks.
 
-    Like the render: almost black, a violet haze behind the ghost, deep-blue light on the
-    right with glassy diagonal sheens, and a violet glow low on the left.  Drawn once per
-    window size and cached, so it costs nothing while maintenance runs.
+    Light is added with additive blending so overlaps read as glossy highlights.  Everything is
+    drawn once per window size and cached, and it sits behind the translucent panels, which keep
+    text readable.
     """
     pixmap = QPixmap(max(1, width), max(1, height))
-    pixmap.fill(QColor("#020308"))
+    pixmap.fill(QColor("#02030a"))
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     w, h = float(width), float(height)
-    base = QLinearGradient(QPointF(0, 0), QPointF(w, 0))
-    base.setColorAt(0.0, QColor("#07031a"))
-    base.setColorAt(0.35, QColor("#03030d"))
-    base.setColorAt(0.70, QColor("#020510"))
-    base.setColorAt(1.0, QColor("#03122e"))
+    unit = min(w / 1361.0, h / 771.0)
+
+    # Deep negative space: black in the middle, the faintest navy towards the edges.
+    base = QLinearGradient(QPointF(0, 0), QPointF(w, h))
+    base.setColorAt(0.0, QColor("#05031a"))
+    base.setColorAt(0.45, QColor("#020309"))
+    base.setColorAt(1.0, QColor("#020a1f"))
     painter.fillRect(QRectF(0, 0, w, h), base)
 
-    def glow(cx, cy, rx, ry, colour):
-        gradient = QRadialGradient(QPointF(0, 0), 1.0)
-        gradient.setColorAt(0.0, colour)
-        faded = QColor(colour)
-        faded.setAlpha(colour.alpha() // 3)
-        gradient.setColorAt(0.45, faded)
-        gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.save()
-        painter.translate(cx, cy)
-        painter.scale(rx, ry)
-        painter.fillRect(QRectF(-1, -1, 2, 2), gradient)
-        painter.restore()
-
-    glow(w * 0.16, h * 0.42, w * 0.22, h * 0.40, QColor(120, 40, 255, 150))   # behind the ghost
-    glow(w * 0.12, h * 0.70, w * 0.18, h * 0.10, QColor(0, 120, 255, 70))     # cool floor under the ghost
-    glow(w * 0.02, h * 0.92, w * 0.25, h * 0.25, QColor(160, 50, 255, 110))   # violet, lower left
-    glow(w * 0.97, h * 0.10, w * 0.30, h * 0.35, QColor(10, 90, 255, 140))    # deep blue, upper right
-    glow(w * 0.99, h * 0.60, w * 0.12, h * 0.45, QColor(0, 150, 255, 90))     # blue along the right edge
-    glow(w * 0.70, h * 0.98, w * 0.30, h * 0.12, QColor(0, 160, 255, 60))     # cyan, bottom
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
     painter.setPen(Qt.PenStyle.NoPen)
-    # Glassy diagonal sheens, concentrated on the right half as in the render.
-    for position, thickness, alpha, tint in ((0.58, 0.035, 26, (60, 90, 255)), (0.66, 0.09, 20, (30, 110, 255)),
-                                             (0.80, 0.05, 34, (20, 130, 255)), (0.88, 0.12, 22, (20, 120, 255)),
-                                             (0.97, 0.06, 40, (0, 160, 255)), (0.36, 0.05, 14, (110, 60, 255))):
-        x0, band = position * w, thickness * w
-        slant = h * 0.75
-        path = QPainterPath(QPointF(x0, 0))
-        path.lineTo(QPointF(x0 + band, 0))
-        path.lineTo(QPointF(x0 + band - slant, h))
-        path.lineTo(QPointF(x0 - slant, h))
-        path.closeSubpath()
-        light = QLinearGradient(QPointF(x0, 0), QPointF(x0 + band, 0))
-        for stop, a in ((0.0, 0), (0.08, alpha), (0.6, alpha // 3), (1.0, 0)):
-            light.setColorAt(stop, QColor(*tint, a))
-        painter.setBrush(light)
-        painter.drawPath(path)
-    # A soft vignette keeps the edges dark so the neon frames read clearly.
-    vignette = QRadialGradient(QPointF(w / 2, h / 2), max(w, h) * 0.75)
-    vignette.setColorAt(0.6, QColor(0, 0, 0, 0))
-    vignette.setColorAt(1.0, QColor(0, 0, 0, 110))
+
+    def bloom(cx, cy, radius, colour, alpha):
+        gradient = QRadialGradient(QPointF(cx, cy), radius)
+        c = QColor(colour)
+        c.setAlpha(alpha)
+        gradient.setColorAt(0.0, c)
+        c2 = QColor(colour)
+        c2.setAlpha(alpha // 4)
+        gradient.setColorAt(0.35, c2)
+        gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
+        painter.setBrush(gradient)
+        painter.drawEllipse(QPointF(cx, cy), radius, radius)
+
+    def beam(x0, y0, x1, y1, colour_a, colour_b, core, glow_alpha):
+        """A sharp diagonal light beam: a soft halo with a thin bright core, fading at both ends."""
+        line = QLinearGradient(QPointF(x0, y0), QPointF(x1, y1))
+        for width_px, alpha in ((core * 12, glow_alpha // 5), (core * 5, glow_alpha // 2), (core, min(255, glow_alpha + 60))):
+            gradient = QLinearGradient(line)
+            for stop, colour, fade in ((0.0, colour_a, 0.0), (0.25, colour_a, 1.0), (0.6, colour_b, 1.0),
+                                       (1.0, colour_b, 0.0)):
+                c = QColor(colour)
+                c.setAlpha(int(alpha * fade))
+                gradient.setColorAt(stop, c)
+            painter.setPen(QPen(gradient, max(0.6, width_px * unit), cap=Qt.PenCapStyle.FlatCap))
+            painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+        painter.setPen(Qt.PenStyle.NoPen)
+
+    def streak(cx, cy, length, colour, alpha, thickness=1.2):
+        """Subtle horizontal light streak, brightest in the middle."""
+        gradient = QLinearGradient(QPointF(cx - length / 2, cy), QPointF(cx + length / 2, cy))
+        c = QColor(colour)
+        for stop, fade in ((0.0, 0.0), (0.5, 1.0), (1.0, 0.0)):
+            c.setAlpha(int(alpha * fade))
+            gradient.setColorAt(stop, QColor(c))
+        painter.setPen(QPen(gradient, thickness * unit))
+        painter.drawLine(QPointF(cx - length / 2, cy), QPointF(cx + length / 2, cy))
+        painter.setPen(Qt.PenStyle.NoPen)
+
+    def flare(cx, cy, size, colour):
+        """Concentrated lens flare: white-hot core, coloured bloom and a thin anamorphic streak."""
+        bloom(cx, cy, size * 3.5, colour, 90)
+        bloom(cx, cy, size, colour, 200)
+        core = QRadialGradient(QPointF(cx, cy), size * 0.32)
+        core.setColorAt(0.0, QColor(255, 255, 255, 235))
+        core.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setBrush(core)
+        painter.drawEllipse(QPointF(cx, cy), size * 0.32, size * 0.32)
+        streak(cx, cy, size * 16, colour, 150, 2.2)
+        streak(cx, cy, size * 7, QColor(255, 255, 255), 120, 1.0)
+
+    purple, blue, cyan = QColor(PURPLE), QColor("#4f6bff"), QColor(CYAN)
+    violet = QColor("#9b4dff")
+
+    # Soft bloom around the light sources (kept low so the space stays dark).
+    bloom(w * 0.13, h * 0.47, w * 0.20, violet, 60)       # behind the ghost
+    bloom(w * 0.98, h * 0.04, w * 0.22, QColor("#1f6bff"), 70)
+    bloom(w * 0.02, h * 0.97, w * 0.20, violet, 55)
+    bloom(w * 0.92, h * 0.96, w * 0.18, cyan, 40)
+
+    # Sharp diagonal beams, lower left to upper right: purple on the left, through blue, to cyan.
+    for x0, y0, x1, y1, a, b, core, alpha in (
+            (w * -0.05, h * 0.78, w * 0.42, h * -0.05, purple, violet, 1.6, 120),
+            (w * 0.02, h * 1.02, w * 0.55, h * 0.10, violet, blue, 1.2, 90),
+            (w * 0.30, h * 1.05, w * 0.92, h * -0.05, blue, cyan, 1.8, 120),
+            (w * 0.48, h * 1.05, w * 1.05, h * 0.18, blue, cyan, 1.1, 85),
+            (w * 0.66, h * 1.05, w * 1.05, h * 0.42, cyan, cyan, 1.5, 110),
+            (w * 0.58, h * 0.40, w * 0.86, h * -0.05, blue, cyan, 0.9, 70)):
+        beam(x0, y0, x1, y1, a, b, core, alpha)
+
+    # Subtle horizontal streaks.
+    for cx, cy, length, colour, alpha in ((w * 0.30, h * 0.135, w * 0.40, violet, 40),
+                                          (w * 0.74, h * 0.885, w * 0.45, cyan, 40),
+                                          (w * 0.55, h * 0.64, w * 0.30, blue, 26)):
+        streak(cx, cy, length, colour, alpha)
+
+    # Concentrated flares where beams meet the frame, away from text.
+    flare(w * 0.965, h * 0.11, 36 * unit, cyan)
+    flare(w * 0.035, h * 0.86, 30 * unit, purple)
+    flare(w * 0.30, h * 0.135, 16 * unit, violet)
+    flare(w * 0.80, h * 0.885, 20 * unit, cyan)
+
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    vignette = QRadialGradient(QPointF(w / 2, h / 2), max(w, h) * 0.78)
+    vignette.setColorAt(0.62, QColor(0, 0, 0, 0))
+    vignette.setColorAt(1.0, QColor(0, 0, 0, 120))
     painter.fillRect(QRectF(0, 0, w, h), vignette)
     painter.end()
     return pixmap
