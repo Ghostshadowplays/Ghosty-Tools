@@ -11,20 +11,40 @@ from __future__ import annotations
 
 from datetime import datetime
 import itertools
+import sys
 
-from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QTimer, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-                             QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QTreeWidget,
-                             QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtCore import QByteArray, QEasingCurve, QPropertyAnimation, QRectF, QTimer, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap, QTextCharFormat, QTextCursor
+from PyQt6.QtSvg import QSvgRenderer
+from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
+                             QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton,
+                             QScrollArea, QSizePolicy, QStackedWidget, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                             QWidget)
+
+from src.gui.icons import tool_icon
+from src.utils.helpers import get_resource_path
 
 PURPLE = "#C586F0"
 CYAN = "#00C8FF"
+NEON_PURPLE = "#B14CFF"
+MASCOT_PATH = "images/ghostmascot.png"
+
+# Shown above everything while maintenance runs.  Interrupting DISM/SFC/CHKDSK or
+# a package upgrade part-way can leave system files half-repaired, so say so plainly.
+WARNING_BEFORE = ("Before you start: once maintenance begins, keep your computer on and plugged in, and leave "
+                  "Ghosty Tools open until the wizard says it has finished.")
+WARNING_RUNNING = ("REPAIR IN PROGRESS. Do not turn off, restart or put your computer to sleep, unplug the power, "
+                   "close Ghosty Tools, or run other repair or update tools until maintenance has finished. "
+                   "Interrupting a repair can leave system files partially repaired.")
+WARNING_DONE = "Maintenance has finished. It is now safe to use your computer."
+WARNING_DONE_RESTART = ("Maintenance has finished. It is now safe to use your computer. Restart when you can so "
+                        "Windows can apply the repairs that run at startup.")
 
 LORE = [
     ("ENTRY 001 — THE STORY BEHIND GHOSTYWARE", "A project built differently.",
      "GhostyWare was created with one simple idea: useful system tools shouldn't have to come with unnecessary costs, "
      "subscriptions or complicated software.\n\nBuilt independently by Ghostshadow, GhostyWare aims to give people more "
-     "control over their computers, their privacy and their system maintenance.\n\nPRIVATE. SECURE. GHOSTWARE."),
+     "control over their computers, their privacy and their system maintenance."),
     ("ENTRY 002 — WHY GHOSTYWARE EXISTS", "Technology should work for you.",
      "Technology should empower people, not make their lives more complicated.\n\nGhostyWare is built around making "
      "useful tools accessible to everyone, without unnecessary barriers or complications."),
@@ -107,7 +127,151 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 QScrollBar:horizontal {{ background: #0f0f15; height: 10px; }}
 QScrollBar::handle:horizontal {{ background: #2a2140; border-radius: 4px; }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+QDialog#MaintenanceWindow {{ background: qradialgradient(cx:0.2, cy:0.35, radius:1.1, fx:0.2, fy:0.35,
+                             stop:0 #1a0b3a, stop:0.45 #0a0820, stop:1 #05040f); }}
+QFrame#MaintHeader {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #120a2a, stop:1 #071426);
+                      border: none; border-bottom: 1px solid qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                      stop:0 {NEON_PURPLE}, stop:1 {CYAN}); }}
+QLabel#MaintBrand {{ color: {PURPLE}; font-size: 22px; font-weight: 800; font-style: italic; letter-spacing: 2px; }}
+QLabel#MaintByline {{ color: #e6e6eb; font-size: 11px; font-weight: 600; }}
+QLabel#MaintTitle {{ color: {PURPLE}; font-size: 16px; font-weight: 800; letter-spacing: 1px; }}
+QLabel#MaintGear {{ color: {NEON_PURPLE}; font-size: 26px; }}
+QFrame#MaintDivider {{ background: #3a2a6e; max-width: 1px; min-width: 1px; }}
+QPushButton#MaintWinBtn {{ background: transparent; color: #cfd2ff; border: none; font-size: 18px; padding: 2px 10px; }}
+QPushButton#MaintWinBtn:hover {{ color: {CYAN}; }}
+QFrame#MaintWarning {{ background: #2a0f1a; border: 1px solid #ff5c7a; border-radius: 10px; }}
+QFrame#MaintWarning[state="ready"] {{ background: #1a1430; border-color: #7a5cff; }}
+QFrame#MaintWarning[state="done"] {{ background: #0c2420; border-color: #3ee8b5; }}
+QLabel#MaintWarningIcon {{ color: #ffcc4d; font-size: 26px; font-weight: 800; }}
+QFrame#MaintWarning[state="done"] QLabel#MaintWarningIcon {{ color: #3ee8b5; }}
+QLabel#MaintWarningText {{ color: #ffffff; font-size: 14px; font-weight: 700; }}
+QLabel#MaintHero {{ color: #ffffff; font-size: 34px; font-weight: 800; }}
+QLabel#MaintHeroSub {{ color: {CYAN}; font-size: 17px; font-weight: 700; font-style: italic; }}
+QFrame#MaintPanel {{ background-color: rgba(14, 10, 34, 215); border: 1px solid #3b2d8a; border-radius: 14px; }}
+QFrame#MaintGlowPanel {{ background-color: rgba(14, 10, 34, 215); border: 1px solid {CYAN}; border-radius: 14px; }}
+QLabel#MaintCardTitle {{ color: {PURPLE}; font-size: 14px; font-weight: 700; }}
+QLabel#MaintCurrent {{ color: #ffffff; font-size: 15px; font-weight: 600; }}
+QLabel#MaintPercent {{ color: {CYAN}; font-size: 40px; font-weight: 800; }}
+QLabel#MaintCountIcon {{ font-size: 18px; color: {CYAN}; }}
+QLabel#MaintCountIcon[kind="done"] {{ color: {PURPLE}; }}
+QLabel#MaintCountName {{ color: #e6e6eb; font-size: 13px; }}
+QLabel#MaintCountValue {{ color: #ffffff; font-size: 13px; font-weight: 700; }}
+QLabel#MaintCountValue[kind="current"] {{ color: {CYAN}; }}
+QProgressBar#MaintOverall {{ background-color: #15122e; border: 1px solid #3b2d8a; border-radius: 9px;
+                             min-height: 18px; max-height: 18px; }}
+QProgressBar#MaintOverall::chunk {{ border-radius: 8px; background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                    stop:0 {NEON_PURPLE}, stop:1 {CYAN}); }}
+QPlainTextEdit#MaintLog, QTreeWidget#MaintSteps {{ background-color: rgba(5, 4, 18, 160); color: #d8dcf0;
+                                                  border: 1px solid #2a2160; border-radius: 8px; }}
+QLabel#MaintSection {{ color: {CYAN}; font-size: 15px; font-weight: 700; letter-spacing: 0px; }}
+QPushButton#MaintPrimary {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {NEON_PURPLE}, stop:1 #6a5cff);
+                            color: #ffffff; border: none; border-radius: 8px; padding: 10px 22px; font-weight: 800; }}
+QPushButton#MaintPrimary:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #c77dff, stop:1 {CYAN}); }}
+QFrame#MaintLore {{ background-color: rgba(14, 10, 34, 225); border: 1px solid {CYAN}; border-radius: 16px; }}
+QLabel#MaintBook {{ color: {NEON_PURPLE}; font-size: 54px; }}
+QLabel#MaintLoreTag {{ color: {PURPLE}; font-size: 15px; font-weight: 800; letter-spacing: 0px; }}
+QLabel#MaintLoreTitle {{ color: #ffffff; font-size: 20px; font-weight: 800; }}
+QLabel#MaintLoreBody {{ color: #e6e6f0; font-size: 13px; }}
+QLabel#MaintMotto {{ color: {CYAN}; font-size: 14px; font-weight: 800; letter-spacing: 1px; }}
+QPushButton#MaintLoreNav {{ background: transparent; color: {PURPLE}; border: none; font-size: 40px;
+                            font-weight: 800; padding: 0 6px; }}
+QPushButton#MaintLoreNav:hover {{ color: {CYAN}; }}
+QFrame#MaintFooter {{ background: rgba(6, 5, 20, 230); border-top: 1px solid #2a2160; }}
+QLabel#MaintFooterLeft {{ color: #c77dff; font-size: 12px; font-weight: 700; letter-spacing: 1px; }}
+QLabel#MaintFooterMid {{ color: #c77dff; font-size: 12px; letter-spacing: 6px; }}
+QScrollArea#MaintScroll, QScrollArea#MaintScroll > QWidget, QWidget#MaintBody {{ background: transparent; }}
+QPlainTextEdit#MaintLog {{ font-family: 'Segoe UI', 'Inter', sans-serif; font-size: 12px; }}
+QLabel#MaintFooterRight {{ color: {CYAN}; font-size: 12px; font-weight: 700; letter-spacing: 1px; }}
 """
+
+
+# Line icons drawn as SVG so they stay crisp at any size (local to this window).
+_ICON_PATHS = {
+    "gear": '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1'
+            'M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/><circle cx="12" cy="12" r="6.5"/>',
+    "book": '<path d="M2.5 5.5c3-1.2 6.5-1.2 9.5.8v13c-3-2-6.5-2-9.5-.8z"/><path d="M21.5 5.5c-3-1.2-6.5-1.2-9.5.8v13'
+            'c3-2 6.5-2 9.5-.8z"/><path d="M5 9h4M5 12h4M5 15h4M15 9h4M15 12h4M15 15h4"/>',
+    "log": '<path d="M6 2.5h8l4 4v15H6z"/><path d="M14 2.5v4h4M9 11h6M9 14h6M9 17h4"/>',
+    "shield": '<path d="M12 2.5 4 5.5v6c0 5 8 10 8 10s8-5 8-10v-6z"/><path d="M12 6.5v11"/>',
+    "infinity": '<path d="M7 8.5c-2 0-3.5 1.5-3.5 3.5s1.5 3.5 3.5 3.5c3.5 0 6.5-7 10-7 2 0 3.5 1.5 3.5 3.5s-1.5 3.5'
+                '-3.5 3.5c-3.5 0-6.5-7-10-7z"/>',
+    "check": '<circle cx="12" cy="12" r="9" fill="currentColor"/><path d="m7.5 12.5 3 3 6-6.5" stroke="#0b0b10"/>',
+    "ring": '<circle cx="12" cy="12" r="8.5"/>',
+}
+
+
+def _icon_pixmap(name, color, size, stroke=1.8):
+    drawing = _ICON_PATHS[name].replace("currentColor", color)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" '
+           f'stroke="{color}" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">{drawing}</svg>')
+    pixmap = QPixmap(size * 2, size * 2)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    QSvgRenderer(QByteArray(svg.encode("utf-8"))).render(painter)
+    painter.end()
+    pixmap.setDevicePixelRatio(2)
+    return pixmap
+
+
+def _icon_label(name, color, size, object_name=None):
+    label = QLabel()
+    if object_name:
+        label.setObjectName(object_name)
+    label.setPixmap(_icon_pixmap(name, color, size))
+    label.setFixedSize(size, size)
+    return label
+
+
+class Spinner(QWidget):
+    """Small arc spinner painted with QPainter; it only turns while an operation is running."""
+
+    def __init__(self, size=22, color=CYAN, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self.color = QColor(color)
+        self.angle = 0
+        self.timer = QTimer(self)
+        self.timer.setInterval(16)
+        self.timer.timeout.connect(self._tick)
+
+    def is_spinning(self):
+        return self.timer.isActive()
+
+    def start(self):
+        self.timer.start()
+        self.update()
+
+    def stop(self):
+        self.timer.stop()
+        self.angle = 0
+        self.update()
+
+    def _tick(self):
+        self.angle = (self.angle + 6) % 360
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802 - Qt API
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(3, 3, self.width() - 6, self.height() - 6)
+        track = QColor(self.color)
+        track.setAlpha(60)
+        painter.setPen(QPen(track, 2.6))
+        painter.drawEllipse(rect)
+        if self.timer.isActive():
+            painter.setPen(QPen(self.color, 2.8, cap=Qt.PenCapStyle.RoundCap))
+            painter.drawArc(rect, -self.angle * 16, 270 * 16)
+        painter.end()
+
+
+def _glow(widget, color, radius=28):
+    """Soft neon glow behind a panel (purely decorative)."""
+    effect = QGraphicsDropShadowEffect(widget)
+    effect.setColor(QColor(color))
+    effect.setBlurRadius(radius)
+    effect.setOffset(0, 0)
+    widget.setGraphicsEffect(effect)
+    return effect
 
 
 class LorePanel(QFrame):
@@ -121,29 +285,35 @@ class LorePanel(QFrame):
 
     def __init__(self, parent=None, reduced_motion=False):
         super().__init__(parent)
-        self.setObjectName("MaintPanel")
+        self.setObjectName("MaintLore")
         self.index = 0
         self.reduced_motion = reduced_motion
         self._pending = None
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 12, 18, 12)
-        top = QHBoxLayout()
-        section = QLabel("GHOSTYWARE LORE")
-        section.setObjectName("MaintSection")
-        top.addWidget(section)
-        top.addStretch()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 12, 10, 12)
+        layout.setSpacing(14)
         self.prev_button = QPushButton("‹")
         self.next_button = QPushButton("›")
         for button, step in ((self.prev_button, -1), (self.next_button, 1)):
             button.setObjectName("MaintLoreNav")
-            button.setFixedWidth(34)
+            button.setFixedWidth(44)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setAccessibleName("Previous story" if step < 0 else "Next story")
             button.clicked.connect(lambda _=False, s=step: self.navigate(s))
-            top.addWidget(button)
-        layout.addLayout(top)
+        layout.addWidget(self.prev_button)
+        book = QLabel()
+        book.setObjectName("MaintBook")
+        book.setPixmap(_icon_pixmap("book", PURPLE, 72, stroke=1.4))
+        book.setFixedWidth(120)
+        book.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(book)
+        divider = QFrame()
+        divider.setObjectName("MaintDivider")
+        layout.addWidget(divider)
         self.content = QWidget()
         content = QVBoxLayout(self.content)
-        content.setContentsMargins(0, 0, 0, 0)
+        content.setContentsMargins(6, 0, 0, 0)
+        content.setSpacing(4)
         self.tag = QLabel()
         self.tag.setObjectName("MaintLoreTag")
         self.title = QLabel()
@@ -154,7 +324,12 @@ class LorePanel(QFrame):
         self.body.setMinimumHeight(70)
         for widget in (self.tag, self.title, self.body):
             content.addWidget(widget)
-        layout.addWidget(self.content)
+        motto = QLabel("PRIVATE. SECURE. GHOSTWARE.")
+        motto.setObjectName("MaintMotto")
+        motto.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        content.addWidget(motto)
+        layout.addWidget(self.content, 1)
+        layout.addWidget(self.next_button)
         # Title and body share one opacity effect so they transition together.
         self.effect = QGraphicsOpacityEffect(self.content)
         self.effect.setOpacity(1.0)
@@ -173,7 +348,7 @@ class LorePanel(QFrame):
     def _show(self, index):
         self.index = index % len(LORE)
         tag, title, body = LORE[self.index]
-        self.tag.setText(tag)
+        self.tag.setText(tag.split("—", 1)[-1].strip())
         self.title.setText(title)
         self.body.setText(body)
 
@@ -237,14 +412,22 @@ class MaintenanceWindow(QDialog):
         self.total = 0
         self.current_category = "check"
         self.setObjectName("MaintenanceWindow")
-        self.setWindowTitle("Ghosty Tools — System Maintenance")
+        self.setWindowTitle("Ghosty Tools — Full System Maintenance")
         self.setStyleSheet(STYLE)
-        self.resize(900, 820)
-        self.setMinimumSize(640, 560)
+        self.resize(1280, 820)
+        self.setMinimumSize(900, 620)
+        # Custom header controls replace the native title bar; the window opens full screen
+        # so nothing else competes for attention while repairs run.
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setWindowState(Qt.WindowState.WindowFullScreen)
+        self._awake_requested = False
+        self._drag_offset = None
+        self._current_block = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         outer.addWidget(self._header())
+        outer.addWidget(self._warning_banner())
         scroll = QScrollArea()
         scroll.setObjectName("MaintScroll")
         scroll.setWidgetResizable(True)
@@ -252,19 +435,43 @@ class MaintenanceWindow(QDialog):
         body = QWidget()
         body.setObjectName("MaintBody")
         self.body_layout = QVBoxLayout(body)
-        self.body_layout.setContentsMargins(22, 16, 22, 16)
-        self.body_layout.setSpacing(14)
+        self.body_layout.setContentsMargins(28, 18, 28, 18)
+        self.body_layout.setSpacing(18)
+        content_row = QHBoxLayout()
+        content_row.setSpacing(24)
+        content_row.addWidget(self._mascot(), 0, Qt.AlignmentFlag.AlignVCenter)
+        right = QVBoxLayout()
+        right.setSpacing(12)
+        self.hero_title = QLabel()
+        self.hero_title.setObjectName("MaintHero")
+        self.hero_title.setTextFormat(Qt.TextFormat.RichText)
+        self.hero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hero_title.setWordWrap(True)
+        self.hero_sub = QLabel()
+        self.hero_sub.setObjectName("MaintHeroSub")
+        self.hero_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hero_sub.setWordWrap(True)
+        right.addWidget(self.hero_title)
+        right.addWidget(self.hero_sub)
+        cards = QHBoxLayout()
+        cards.setSpacing(16)
         self.stack = QStackedWidget()
         self.stack.setObjectName("MaintStack")
         self.stack.addWidget(self._plan_page())
         self.stack.addWidget(self._progress_page())
         self.stack.addWidget(self._completion_page())
-        self.body_layout.addWidget(self.stack, 1)
-        self.body_layout.addWidget(self._log_panel())
+        cards.addWidget(self.stack, 3)
+        cards.addWidget(self._log_panel(), 2)
+        right.addLayout(cards, 1)
+        content_row.addLayout(right, 1)
+        self.body_layout.addLayout(content_row, 1)
         self.lore = LorePanel(self, reduced_motion)
         self.body_layout.addWidget(self.lore)
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
+        outer.addWidget(self._footer())
+        self._set_hero("Meet the <span style='color:%s'>Ghosty Wizard</span>" % PURPLE,
+                       "Choose what the wizard should look after today.")
         self.wizard_timer = QTimer(self)
         self.wizard_timer.timeout.connect(self._rotate_wizard_line)
         self._wizard_cycle = itertools.cycle([""])
@@ -275,27 +482,177 @@ class MaintenanceWindow(QDialog):
         header = QFrame()
         header.setObjectName("MaintHeader")
         layout = QHBoxLayout(header)
-        layout.setContentsMargins(22, 14, 22, 14)
+        layout.setContentsMargins(22, 12, 16, 12)
+        layout.setSpacing(16)
+        # Brand mark: the app's ghost line icon.  The mascot artwork itself is shown only once.
+        icon = QLabel()
+        icon.setObjectName("MaintHeaderLogo")
+        icon.setPixmap(tool_icon("ghost", PURPLE, 40).pixmap(40, 40))
+        layout.addWidget(icon)
         brand = QVBoxLayout()
+        brand.setSpacing(0)
         name = QLabel("GHOSTY TOOLS")
         name.setObjectName("MaintBrand")
         by = QLabel("by Ghostshadow")
         by.setObjectName("MaintByline")
+        by.setAlignment(Qt.AlignmentFlag.AlignRight)
         brand.addWidget(name)
         brand.addWidget(by)
         layout.addLayout(brand)
-        layout.addStretch()
+        divider = QFrame()
+        divider.setObjectName("MaintDivider")
+        divider.setFixedHeight(40)
+        layout.addWidget(divider)
+        layout.addWidget(_icon_label("gear", PURPLE, 36, "MaintGear"))
         title = QVBoxLayout()
-        section = QLabel("SYSTEM MAINTENANCE")
-        section.setObjectName("MaintSection")
-        section.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.header_status = QLabel("Optimising your system...")
+        title.setSpacing(0)
+        section = QLabel("FULL SYSTEM MAINTENANCE")
+        section.setObjectName("MaintTitle")
+        self.header_status = QLabel("Ready when you are")
         self.header_status.setObjectName("MaintSubtle")
-        self.header_status.setAlignment(Qt.AlignmentFlag.AlignRight)
         title.addWidget(section)
         title.addWidget(self.header_status)
         layout.addLayout(title)
+        layout.addStretch()
+        self.minimise_button = QPushButton("—")
+        self.minimise_button.setToolTip("Minimise (maintenance keeps running)")
+        self.minimise_button.clicked.connect(self.showMinimized)
+        self.fullscreen_button = QPushButton("☐")
+        self.fullscreen_button.setToolTip("Maximise / restore")
+        self.fullscreen_button.clicked.connect(self.toggle_full_screen)
+        self.close_button = QPushButton("✕")
+        self.close_button.setToolTip("Close (if maintenance is running it keeps going in the background)")
+        self.close_button.clicked.connect(self.close)
+        for button in (self.minimise_button, self.fullscreen_button, self.close_button):
+            button.setObjectName("MaintWinBtn")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            layout.addWidget(button)
+        header.installEventFilter(self)
+        self._header_frame = header
         return header
+
+    def eventFilter(self, obj, event):  # noqa: N802 - Qt API
+        """Drag the frameless window by its header when it is not full screen."""
+        if obj is getattr(self, "_header_frame", None) and not (self.isFullScreen() or self.isMaximized()):
+            kind = event.type()
+            if kind == event.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                return True
+            if kind == event.Type.MouseMove and self._drag_offset is not None:
+                self.move(event.globalPosition().toPoint() - self._drag_offset)
+                return True
+            if kind == event.Type.MouseButtonRelease:
+                self._drag_offset = None
+        elif obj is getattr(self, "_header_frame", None) and event.type() == event.Type.MouseButtonDblClick:
+            self.toggle_full_screen()
+            return True
+        return super().eventFilter(obj, event)
+
+    def _warning_banner(self):
+        """Do-not-interrupt notice; its wording follows the maintenance state."""
+        self.warning_banner = QFrame()
+        self.warning_banner.setObjectName("MaintWarning")
+        wrap = QHBoxLayout()
+        wrap.setContentsMargins(28, 14, 28, 0)
+        layout = QHBoxLayout(self.warning_banner)
+        layout.setContentsMargins(16, 10, 16, 10)
+        layout.setSpacing(14)
+        self.warning_icon = QLabel("⚠")
+        self.warning_icon.setObjectName("MaintWarningIcon")
+        layout.addWidget(self.warning_icon)
+        self.warning_label = QLabel()
+        self.warning_label.setObjectName("MaintWarningText")
+        self.warning_label.setWordWrap(True)
+        layout.addWidget(self.warning_label, 1)
+        holder = QWidget()
+        holder.setObjectName("MaintBody")
+        holder.setLayout(wrap)
+        wrap.addWidget(self.warning_banner)
+        self._set_warning("ready")
+        return holder
+
+    def _set_warning(self, state, restart=False):
+        text = {"ready": WARNING_BEFORE, "running": WARNING_RUNNING,
+                "done": WARNING_DONE_RESTART if restart else WARNING_DONE}[state]
+        self.warning_label.setText(text)
+        self.warning_icon.setText("✓" if state == "done" else "⚠")
+        self.warning_banner.setProperty("state", state)
+        self.warning_banner.style().unpolish(self.warning_banner)
+        self.warning_banner.style().polish(self.warning_banner)
+
+    # The ghost sits in the middle of a large transparent canvas; crop to it (plus room
+    # for the glow) so scaling makes the ghost itself bigger rather than the empty margin.
+    MASCOT_CROP = (380, 140, 730, 800)  # keep in step with src.gui.dashboard.MASCOT_CROP
+
+    def _mascot(self):
+        self.mascot = QLabel()
+        self.mascot.setObjectName("MaintMascot")
+        self.mascot.setAccessibleName("Ghosty mascot")
+        self.mascot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.mascot.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self._mascot_source = QPixmap(get_resource_path(MASCOT_PATH))
+        if not self._mascot_source.isNull():
+            x, y, w, h = self.MASCOT_CROP
+            if self._mascot_source.width() >= x + w and self._mascot_source.height() >= y + h:
+                self._mascot_source = self._mascot_source.copy(x, y, w, h)
+            self._scale_mascot()
+            _glow(self.mascot, NEON_PURPLE, 60)
+        return self.mascot
+
+    def _scale_mascot(self):
+        """Size the ghost to the window: roughly a third of the width, capped by the height."""
+        if getattr(self, "_mascot_source", None) is None or self._mascot_source.isNull():
+            return
+        width = max(300, min(620, int(self.width() * 0.32)))
+        height = max(330, min(680, int(self.height() * 0.58)))
+        scaled = self._mascot_source.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
+                                            Qt.TransformationMode.SmoothTransformation)
+        self.mascot.setPixmap(scaled)
+        self.mascot.setFixedWidth(scaled.width() + 20)
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._scale_mascot()
+
+    def _footer(self):
+        footer = QFrame()
+        footer.setObjectName("MaintFooter")
+        layout = QHBoxLayout(footer)
+        layout.setContentsMargins(28, 10, 28, 10)
+        layout.addWidget(_icon_label("shield", PURPLE, 26))
+        layout.addSpacing(10)
+        left = QLabel("GHOSTY TOOLS  |  SECURITY DIVISION")
+        left.setObjectName("MaintFooterLeft")
+        mid = QLabel("POWERED BY GHOSTYWARE")
+        mid.setObjectName("MaintFooterMid")
+        mid.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        right = QLabel("MORE THAN JUST TOOLS...")
+        right.setObjectName("MaintFooterRight")
+        right.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(left, 1)
+        layout.addWidget(mid, 1)
+        layout.addWidget(right, 1)
+        layout.addSpacing(10)
+        layout.addWidget(_icon_label("infinity", CYAN, 32))
+        return footer
+
+    def _set_hero(self, title_html, subtitle):
+        self.hero_title.setText(title_html)
+        self.hero_sub.setText(subtitle)
+
+    def toggle_full_screen(self):
+        if self.isFullScreen() or self.isMaximized():
+            self.showNormal()
+            self.fullscreen_button.setText("☐")
+        else:
+            self.showFullScreen()
+            self.fullscreen_button.setText("❐")
+
+    def show_full_screen(self):
+        """Open (or bring back) the window full screen."""
+        self.showFullScreen()
+        self.raise_()
+        self.activateWindow()
 
     def _plan_page(self):
         page = QFrame()
@@ -349,23 +706,24 @@ class MaintenanceWindow(QDialog):
         page = QFrame()
         page.setObjectName("MaintPanel")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(8)
-        heading = QLabel("The Ghosty Wizard is at work!")
-        heading.setObjectName("MaintHeading")
-        layout.addWidget(heading)
-        self.wizard_line = QLabel("Preparing the spellbook...")
-        self.wizard_line.setObjectName("MaintWizardLine")
-        self.wizard_line.setWordWrap(True)
-        layout.addWidget(self.wizard_line)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(10)
+        # The rotating wizard line is the hero subtitle above the cards.
+        self.wizard_line = self.hero_sub
         row = QHBoxLayout()
-        self.current_label = QLabel("Current operation: —")
+        labels = QVBoxLayout()
+        labels.setSpacing(2)
+        caption = QLabel("Current Operation:")
+        caption.setObjectName("MaintCardTitle")
+        labels.addWidget(caption)
+        self.current_label = QLabel("—")
         self.current_label.setObjectName("MaintCurrent")
         self.current_label.setWordWrap(True)
-        row.addWidget(self.current_label, 1)
+        labels.addWidget(self.current_label)
+        row.addLayout(labels, 1)
         self.percent_label = QLabel("0%")
         self.percent_label.setObjectName("MaintPercent")
-        row.addWidget(self.percent_label)
+        row.addWidget(self.percent_label, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(row)
         self.overall_bar = QProgressBar()
         self.overall_bar.setObjectName("MaintOverall")
@@ -377,9 +735,40 @@ class MaintenanceWindow(QDialog):
         self.step_bar.setObjectName("MaintStep")
         self.step_bar.setTextVisible(False)
         self.step_bar.setRange(0, 1)
+        self.step_bar.hide()  # the spinner below shows that a step is running
         layout.addWidget(self.step_bar)
+        # The bar glides to each real value (finished steps / total); it never runs ahead of them.
+        self.bar_animation = QPropertyAnimation(self.overall_bar, b"value", self)
+        self.bar_animation.setDuration(600)
+        self.bar_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        self.count_values = {}
+        for row_index, (key, icon, name) in enumerate((("done", "✔", "Completed Operations"),
+                                                         ("current", "◌", "Current Operation"),
+                                                         ("pending", "○", "Pending Operations"))):
+            if key == "current":
+                icon_label = self.spinner = Spinner(22, CYAN)
+            else:
+                icon_label = _icon_label("check" if key == "done" else "ring",
+                                         PURPLE if key == "done" else CYAN, 22, "MaintCountIcon")
+                icon_label.setProperty("kind", key)
+            name_label = QLabel(name)
+            name_label.setObjectName("MaintCountName")
+            value = QLabel("—")
+            value.setObjectName("MaintCountValue")
+            value.setProperty("kind", key)
+            value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(icon_label, row_index, 0)
+            grid.addWidget(name_label, row_index, 1)
+            grid.addWidget(value, row_index, 2)
+            self.count_values[key] = value
+        grid.setColumnStretch(1, 1)
+        layout.addLayout(grid)
         self.counts_label = QLabel("Completed 0 · Running 0 · Pending 0")
         self.counts_label.setObjectName("MaintSubtle")
+        self.counts_label.hide()  # kept for the log/tests; the grid above is the visible summary
         layout.addWidget(self.counts_label)
         self.recovery_label = QLabel("Recovery status: checking…")
         self.recovery_label.setObjectName("MaintSubtle")
@@ -389,7 +778,7 @@ class MaintenanceWindow(QDialog):
         self.steps_tree.setObjectName("MaintSteps")
         self.steps_tree.setHeaderLabels(["", "Operation", "Result"])
         self.steps_tree.setRootIsDecorated(False)
-        self.steps_tree.setMinimumHeight(180)
+        self.steps_tree.setMinimumHeight(90)
         layout.addWidget(self.steps_tree, 1)
         actions = QHBoxLayout()
         actions.addStretch()
@@ -432,11 +821,13 @@ class MaintenanceWindow(QDialog):
 
     def _log_panel(self):
         panel = QFrame()
-        panel.setObjectName("MaintPanel")
+        panel.setObjectName("MaintGlowPanel")
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(18, 10, 18, 10)
+        layout.setContentsMargins(18, 14, 18, 14)
         top = QHBoxLayout()
-        label = QLabel("MAINTENANCE ACTIVITY")
+        top.addWidget(_icon_label("log", CYAN, 26))
+        top.addSpacing(6)
+        label = QLabel("Maintenance Activity Log")
         label.setObjectName("MaintSection")
         top.addWidget(label)
         top.addStretch()
@@ -449,8 +840,8 @@ class MaintenanceWindow(QDialog):
         self.log.setObjectName("MaintLog")
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(4000)
-        self.log.setMinimumHeight(130)
-        layout.addWidget(self.log)
+        self.log.setMinimumHeight(140)
+        layout.addWidget(self.log, 1)
         return panel
 
     # ── interactions ─────────────────────────────────────────────────────
@@ -504,22 +895,51 @@ class MaintenanceWindow(QDialog):
         worker.summary_ready.connect(self.on_summary)
         self.stack.setCurrentIndex(1)
         self.header_status.setText("Optimising your system...")
+        self._set_hero("The <span style='color:%s'>Ghosty Wizard</span> is at work!" % NEON_PURPLE,
+                       "Preparing the spellbook...")
+        self._set_warning("running")
+        self._keep_awake(True)
         self.add_activity({"message": "Maintenance started", "level": "info"})
         self._update_counts(running=0)
 
-    def add_activity(self, payload):
+    def add_activity(self, payload, current=False):
+        """Append a timestamped line; ``current`` marks the line of the operation now running."""
         stamp = datetime.now().strftime("%H:%M:%S")
-        self.log.appendPlainText(f"[{stamp}] {payload.get('message', '')}")
+        self.log.appendPlainText(f"[{stamp}]  {payload.get('message', '')}")
+        if current:
+            self._current_block = self.log.document().lastBlock().blockNumber()
+        self._refresh_highlight()
+
+    def _refresh_highlight(self):
+        """Colour the running operation's log line cyan (cleared when it finishes)."""
+        selections = []
+        if self._current_block is not None:
+            block = self.log.document().findBlockByNumber(self._current_block)
+            if block.isValid():
+                selection = QTextEdit.ExtraSelection()
+                fmt = QTextCharFormat()
+                fmt.setForeground(QColor(CYAN))
+                fmt.setFontWeight(700)
+                fmt.setBackground(QColor(0, 200, 255, 28))
+                selection.format = fmt
+                cursor = QTextCursor(block)
+                cursor.select(QTextCursor.SelectionType.LineUnderCursor)
+                selection.cursor = cursor
+                selections.append(selection)
+        self.log.setExtraSelections(selections)
 
     def on_step_started(self, step):
         self.current_category = step.get("category", "check")
-        self.current_label.setText(f"Current operation: {step['title']}  ·  {step['phase']}")
+        self.current_label.setText(f"{step['title']}  ·  {step['phase']}")
+        self.count_values["current"].setText(step["title"])
         self.wizard_line.setText(step.get("message") or "The wizard is at work...")
         lines = [line for line in WIZARD_LINES.get(self.current_category, []) if line != step.get("message")]
         self._wizard_cycle = itertools.cycle(lines or [step.get("message", "")])
         self.wizard_timer.start(7000)
         # The step cannot report its own progress: indeterminate animation until it finishes.
         self.step_bar.setRange(0, 0)
+        self.spinner.start()
+        self.add_activity({"message": f"{step['title']}..."}, current=True)
         item = self.step_items.get(step["id"])
         if item is not None:
             item.setText(0, STATUS_ICON["Running"])
@@ -535,6 +955,9 @@ class MaintenanceWindow(QDialog):
     def on_step_finished(self, result):
         self.step_bar.setRange(0, 1)
         self.step_bar.setValue(1)
+        self.spinner.stop()
+        self._current_block = None
+        self.add_activity({"message": f"{result.get('title', result['id'])}: {result['status']}"})
         item = self.step_items.get(result["id"])
         if item is not None:
             item.setText(0, STATUS_ICON.get(result["status"], "?"))
@@ -549,7 +972,13 @@ class MaintenanceWindow(QDialog):
     def on_progress(self, completed, total):
         self.completed, self.total = completed, total
         percent = int(round(completed * 100 / total)) if total else 0
-        self.overall_bar.setValue(percent)
+        self.bar_animation.stop()
+        if self.reduce_motion.isChecked() or not self.isVisible():
+            self.overall_bar.setValue(percent)
+        else:
+            self.bar_animation.setStartValue(self.overall_bar.value())
+            self.bar_animation.setEndValue(percent)
+            self.bar_animation.start()
         self.percent_label.setText(f"{percent}%")
         self._update_counts(running=0 if completed >= total else None)
 
@@ -557,15 +986,25 @@ class MaintenanceWindow(QDialog):
         running_count = running if running is not None else (1 if self.running and self.completed < self.total else 0)
         pending = max(0, self.total - self.completed - running_count)
         self.counts_label.setText(f"Completed {self.completed} of {self.total} · Running {running_count} · Pending {pending}")
+        self.count_values["done"].setText(f"{self.completed} / {self.total}")
+        self.count_values["pending"].setText(str(pending))
+        if not running_count:
+            self.count_values["current"].setText("—")
 
     def on_summary(self, summary):
         self.summary = summary
         self.running = False
         self.wizard_timer.stop()
         self.step_bar.setRange(0, 1)
+        self.spinner.stop()
+        self._current_block = None
+        self._refresh_highlight()
         counts = summary.get("counts", {})
         outcome = summary.get("outcome", "Failed")
         self.header_status.setText(f"Maintenance {outcome.lower()}")
+        self._keep_awake(False)
+        self._set_warning("done", restart=bool(summary.get("restart_recommended")))
+        self._set_hero("The <span style='color:%s'>Ghosty Wizard</span> has finished!" % NEON_PURPLE, outcome)
         self.outcome_label.setText({
             "Successfully completed": "Successfully completed. Every step finished and was verified.",
             "Completed with warnings": "Completed with warnings. Some steps could not be verified or need your attention.",
@@ -613,4 +1052,29 @@ class MaintenanceWindow(QDialog):
             return
         self.lore.stop()
         self.wizard_timer.stop()
+        self._keep_awake(False)
         super().closeEvent(event)
+
+    def keyPressEvent(self, event):  # noqa: N802 - Qt API
+        # Escape would hide the dialog without warning; while a repair runs, ignore it.
+        if event.key() == Qt.Key.Key_Escape and self.running:
+            event.ignore()
+            return
+        super().keyPressEvent(event)
+
+    def _keep_awake(self, enabled):
+        """Ask Windows not to sleep while repairs run (SetThreadExecutionState).
+
+        This only blocks idle sleep; it cannot stop someone pressing the power button,
+        which is why the warning banner is shown as well.
+        """
+        if sys.platform != "win32" or enabled == self._awake_requested:
+            return
+        try:
+            import ctypes
+            es_continuous, es_system_required = 0x80000000, 0x00000001
+            flags = es_continuous | es_system_required if enabled else es_continuous
+            ctypes.windll.kernel32.SetThreadExecutionState(flags)
+            self._awake_requested = enabled
+        except Exception:  # noqa: BLE001 - best effort; the warning still applies
+            pass
