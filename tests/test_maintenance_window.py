@@ -151,6 +151,30 @@ class MaintenanceWindowTests(unittest.TestCase):
         self.assertEqual(self.window._backdrop_size, (self.window.width(), self.window.height()))
         self.window.close()
 
+    def test_layout_scales_with_the_reference_proportions(self):
+        from PyQt6.QtCore import Qt as QtNS
+        self.window.setWindowState(QtNS.WindowState.WindowNoState)
+        self.window.show()
+        self.window.resize(1361, 771)
+        self.app.processEvents()
+        self.assertEqual(self.window._header_frame.height(), 82)
+        self.assertEqual(self.window.lore.height(), 192)
+        self.window.resize(1361 * 2, 771 * 2)
+        self.app.processEvents()
+        self.assertEqual(self.window._header_frame.height(), 164)
+        self.assertEqual(self.window.lore.height(), 384)
+        self.window.close()
+
+    def test_steps_view_swaps_with_the_log(self):
+        self.window.show()
+        self.window.steps_toggle.setChecked(True)
+        self.assertTrue(self.window.steps_tree.isVisible())
+        self.assertFalse(self.window.log.isVisible())
+        self.window.steps_toggle.setChecked(False)
+        self.assertFalse(self.window.steps_tree.isVisible())
+        self.assertTrue(self.window.log.isVisible())
+        self.window.close()
+
     def test_lore_tag_shows_story_heading(self):
         self.assertEqual(self.window.lore.tag.text(), "THE STORY BEHIND GHOSTYWARE")
 
