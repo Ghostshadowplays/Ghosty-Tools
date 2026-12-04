@@ -2,6 +2,16 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.20
+
+### Changes
+
+- Refresh dashboard and maintenance experience (7632e40)
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.19...v8.0.20
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.20)
+
 ## v8.0.19
 
 ### What's Changed
