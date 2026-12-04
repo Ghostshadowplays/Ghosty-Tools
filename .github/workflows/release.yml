@@ -219,6 +219,7 @@ jobs:
         run: |
           pyinstaller ghosty_tools.spec --clean --noconfirm
           mv dist/GhostyTools dist/GhostyTools-macOS-arm64
+          QT_QPA_PLATFORM=offscreen dist/GhostyTools-macOS-arm64 --ui-smoke-test
           cd dist
           shasum -a 256 GhostyTools-macOS-arm64 > GhostyTools-macOS-arm64.sha256
 
@@ -252,7 +253,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y xclip xsel dpkg-dev
+          sudo apt-get install -y xclip xsel dpkg-dev libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0
           python -m pip install --upgrade pip
           python -m pip install --upgrade pyinstaller
           python -m pip install -r requirements.txt
@@ -262,29 +263,12 @@ jobs:
           pyinstaller ghosty_tools.spec --clean --noconfirm
           mv dist/GhostyTools dist/GhostyTools-Linux-x64
 
-      - name: Create DEB structure
-        run: |
-          mkdir -p ghostytools_amd64/DEBIAN ghostytools_amd64/usr/bin
-          cp dist/GhostyTools-Linux-x64 ghostytools_amd64/usr/bin/ghostytools
-          chmod +x ghostytools_amd64/usr/bin/ghostytools
-          VERSION_NUMBER="${VERSION#v}"
-          dpkg --validate-version "$VERSION_NUMBER"
-
-          cat <<EOF > ghostytools_amd64/DEBIAN/control
-          Package: ghostytools
-          Version: ${VERSION_NUMBER}
-          Section: utils
-          Priority: optional
-          Architecture: amd64
-          Maintainer: Ghostshadow <ghosty@ghostyware.com>
-          Description: Professional All-in-One Cross-Platform Optimization & Security Suite
-           Ghosty Tools is a high-performance, modular utility designed to secure and optimize Linux environments.
-          EOF
+      - name: Smoke test packaged Linux UI
+        run: QT_QPA_PLATFORM=offscreen dist/GhostyTools-Linux-x64 --ui-smoke-test
 
       - name: Build DEB package
         run: |
-          dpkg-deb --build ghostytools_amd64
-          mv ghostytools_amd64.deb GhostyTools-Linux-x64.deb
+          bash .github/scripts/build-linux-deb.sh dist/GhostyTools-Linux-x64 "$VERSION" GhostyTools-Linux-x64.deb
           sha256sum GhostyTools-Linux-x64.deb > GhostyTools-Linux-x64.deb.sha256
 
       - name: Save Linux artifacts

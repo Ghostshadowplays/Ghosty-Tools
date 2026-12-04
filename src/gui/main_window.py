@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGr
                              QFrame, QListWidget, QListWidgetItem, QTreeWidget, QTreeWidgetItem,
                              QTreeWidgetItemIterator, QComboBox, QTextEdit, QLineEdit, QDialog, QFormLayout,
                              QApplication, QHeaderView)
-from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot, QTimer, QSize
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal, pyqtSlot, QTimer, QSize
 from PyQt6.QtGui import QIcon, QFont, QColor, QPalette, QTextCursor, QTextCharFormat, QKeySequence
 import psutil
 try:
@@ -34,6 +34,7 @@ import requests
 from PIL import Image
 
 # Internal imports
+from src.core.speed_test import display_speed_test_result
 from src.core.workers import (
     SpeedTestWorker,
     MaintenanceWorker,
@@ -122,6 +123,7 @@ class GhostyTool(QMainWindow):
     scan_cleanup_signal = pyqtSignal()
     check_tools_signal = pyqtSignal(bool) # force
     finish_cleanup_signal = pyqtSignal(int, int)
+    system_update_status_signal = pyqtSignal(str)
 
     def __init__(self):
         super().__init__()
@@ -232,7 +234,7 @@ class GhostyTool(QMainWindow):
 
         # Apply startup page preference (after UI is built)
         startup_pg = self._app_settings.get("startup_page", 0)
-        if startup_pg > 0:
+        if isinstance(startup_pg, int) and 0 < startup_pg < self.content_stack.count() and startup_pg not in self._unavailable_nav:
             QTimer.singleShot(0, lambda: self.switch_page(startup_pg))
 
         # Timer for system usage updates
@@ -435,7 +437,7 @@ class GhostyTool(QMainWindow):
         # Keep page indices stable while arranging tools into useful groups.
         while self.nav_scroll_layout.count():
             self.nav_scroll_layout.takeAt(0)
-        self._unavailable_nav = {6, 11} if sys.platform != "win32" else set()
+        self._unavailable_nav = {6, 8, 11, 12} if sys.platform != "win32" else set()
         self.nav_sections = []
         groups = [
             ("START HERE", (0,)),
@@ -742,8 +744,12 @@ class GhostyTool(QMainWindow):
         else: logger.info(message)
 
     def switch_page(self, index):
+        if index in self._unavailable_nav or not 0 <= index < self.content_stack.count():
+            return
         for i, btn in enumerate(self.nav_buttons):
             btn.setChecked(i == index)
+        if index != 3:
+            self._hide_network_info()
         self.content_stack.setCurrentIndex(index)
         self.content_scroll.verticalScrollBar().setValue(0)
         self.page_title.setText(self.nav_buttons[index].text())
@@ -780,21 +786,15 @@ class GhostyTool(QMainWindow):
         
         # Populate Quick Actions
         actions_layout = self.dashboard.quick_actions
-        if sys.platform == 'win32':
-            update_label = "Check Windows Updates"
-            update_action = self.run_windows_update_check
-        elif sys.platform == 'darwin':
-            update_label = "Check macOS Updates"
-            update_action = lambda: self.log_signal.emit("Run 'softwareupdate -l' in Terminal to check for updates.", "info")
-        else:
-            update_label = "Update System (APT)"
-            update_action = lambda: self.run_system_maintenance()
-        quick_actions = [
-            ("Run Quick Cleanup", self.run_disk_cleanup),
-            ("Update All Apps", lambda: self.switch_page(7)),
-            (update_label, update_action),
-            ("Run Speed Test", self.run_speed_test)
-        ]
+        update_label = {
+            "win32": "Check Windows Updates",
+            "darwin": "Check macOS Updates",
+        }.get(sys.platform, "Check APT Updates")
+        quick_actions = [("Run Quick Cleanup", self.run_disk_cleanup)] if sys.platform == "win32" else []
+        quick_actions.append(("Open Apps" if sys.platform != "win32" else "Update All Apps", lambda: self.switch_page(7)))
+        if sys.platform in ("win32", "darwin") or self.pkg_manager == "apt":
+            quick_actions.append((update_label, self.check_system_updates))
+        quick_actions.append(("Run Speed Test", self.run_speed_test))
         for action_index, (name, callback) in enumerate(quick_actions):
             btn = QPushButton(name)
             btn.setFixedHeight(35)
@@ -848,7 +848,7 @@ class GhostyTool(QMainWindow):
         disk = getattr(self, "_dashboard_system_usage", None)
         if disk and disk.percent > 90:
             rows.append(("Low disk space", f"{100 - int(disk.percent)}% free · {disk.free // (1024**3)} GB left",
-                         "Clean up", self.run_disk_cleanup))
+                         "Clean up" if sys.platform == "win32" else "Review maintenance", self.run_disk_cleanup))
         findings = getattr(self, "_session_last_security_findings", [])
         issues = sum(item.get("status") == "issue" and item.get("severity") != "Informational" for item in findings)
         last_scan = next((entry for entry in self._activity_log
@@ -1018,7 +1018,7 @@ class GhostyTool(QMainWindow):
         if not hasattr(self, "sensor_label"):
             return
 
-        lhm_visible = not bool(sensors)
+        lhm_visible = sys.platform == "win32" and not bool(sensors)
         if hasattr(self, 'lhm_info_label'):
             self.lhm_info_label.setVisible(lhm_visible)
         if hasattr(self, 'lhm_download_btn'):
@@ -1030,6 +1030,8 @@ class GhostyTool(QMainWindow):
         if not sensors:
             self.sensor_label.setText(
                 "No sensor data received — LibreHardwareMonitor is not running."
+                if sys.platform == "win32" else
+                "Live hardware sensors are unavailable. Use Hardware Info below for system diagnostics."
             )
             return
 
@@ -1250,10 +1252,8 @@ class GhostyTool(QMainWindow):
 
         header = PageHeader("Maintenance & Repairs", "Keep your system running smoothly with repair and optimization tools.")
         layout.addWidget(header)
-        admin_notice = self._make_admin_notice()
-        admin_notice.setObjectName("SystemAdminNotice")
-        admin_notice.setStyleSheet("")
-        layout.addWidget(admin_notice)
+        if sys.platform == "win32":
+            layout.addWidget(self._make_admin_notice())
 
         # Core Maintenance Card
         maint_card = DashboardCard("CORE MAINTENANCE")
@@ -1263,8 +1263,6 @@ class GhostyTool(QMainWindow):
         maint_grid.setColumnStretch(1, 1)
 
         maint_btn = QPushButton("Full System Maintenance")
-        if sys.platform != 'win32':
-            maint_btn.setText("Run Full Maintenance (APT)")
         maint_btn.setObjectName("PrimaryBtn")
         maint_btn.setMinimumHeight(38)
         maint_btn.clicked.connect(self.run_system_maintenance)
@@ -1275,12 +1273,12 @@ class GhostyTool(QMainWindow):
         dns_btn.clicked.connect(self.flush_dns)
         maint_grid.addWidget(dns_btn, 0, 1)
 
-        cleanup_btn = QPushButton("Run Quick Cleanup")
-        cleanup_btn.setMinimumHeight(38)
-        cleanup_btn.clicked.connect(self.run_disk_cleanup)
-        maint_grid.addWidget(cleanup_btn, 1, 0)
+        if sys.platform == "win32":
+            cleanup_btn = QPushButton("Run Quick Cleanup")
+            cleanup_btn.setMinimumHeight(38)
+            cleanup_btn.clicked.connect(self.run_disk_cleanup)
+            maint_grid.addWidget(cleanup_btn, 1, 0)
 
-        if sys.platform == 'win32':
             restore_btn = QPushButton("Create Restore Point")
             restore_btn.setMinimumHeight(38)
             restore_btn.clicked.connect(self.create_restore_point)
@@ -1298,15 +1296,30 @@ class GhostyTool(QMainWindow):
         self.update_status.setWordWrap(True)
         update_card.layout.addWidget(self.update_status)
 
-        check_update_btn = QPushButton("Check for Updates")
-        check_update_btn.setMinimumHeight(38)
-        check_update_btn.clicked.connect(self.run_windows_update_check)
-        update_actions.addWidget(check_update_btn, 1)
+        self.system_update_status_signal.connect(self.update_status.setText)
+        if sys.platform in ("win32", "darwin") or self.pkg_manager == "apt":
+            check_update_btn = QPushButton("Check for Updates")
+            check_update_btn.setMinimumHeight(38)
+            check_update_btn.clicked.connect(self.check_system_updates)
+            update_actions.addWidget(check_update_btn, 1)
+        else:
+            self.update_status.setText("Use your distribution’s package manager to check for system updates.")
 
-        install_update_btn = QPushButton("Install Updates")
-        install_update_btn.setMinimumHeight(38)
-        install_update_btn.clicked.connect(self.install_windows_updates)
-        update_actions.addWidget(install_update_btn, 1)
+        if sys.platform == "win32":
+            install_update_btn = QPushButton("Install Updates")
+            install_update_btn.setMinimumHeight(38)
+            install_update_btn.clicked.connect(self.install_windows_updates)
+            update_actions.addWidget(install_update_btn, 1)
+        elif sys.platform == "darwin":
+            note = QLabel("Install macOS updates in System Settings → General → Software Update.")
+            note.setObjectName("MutedText")
+            note.setWordWrap(True)
+            update_card.layout.addWidget(note)
+        elif self.pkg_manager == "apt":
+            review_update_btn = QPushButton("Review APT Maintenance")
+            review_update_btn.setMinimumHeight(38)
+            review_update_btn.clicked.connect(self.run_system_maintenance)
+            update_actions.addWidget(review_update_btn, 1)
 
         update_card.layout.addLayout(update_actions)
         layout.addWidget(update_card)
@@ -1551,7 +1564,20 @@ class GhostyTool(QMainWindow):
         
         # IP Info Card
         ip_card = DashboardCard("NETWORK INFO")
-        ip_layout = QFormLayout()
+        info_actions = QHBoxLayout()
+        self.network_privacy_label = QLabel("IP addresses, ISP, and location are hidden.")
+        self.network_privacy_label.setObjectName("MutedText")
+        self.network_privacy_label.setWordWrap(True)
+        info_actions.addWidget(self.network_privacy_label, 1)
+        self.show_network_info_btn = QPushButton("Show network info")
+        self.show_network_info_btn.setCheckable(True)
+        self.show_network_info_btn.toggled.connect(self._set_network_info_visible)
+        info_actions.addWidget(self.show_network_info_btn)
+        ip_card.layout.addLayout(info_actions)
+
+        self.network_info_details = QWidget()
+        self.network_info_details.hide()
+        ip_layout = QFormLayout(self.network_info_details)
         ip_layout.setContentsMargins(0, 0, 0, 0)
         self.local_ip_label = QLabel("Loading...")
         self.public_ip_label = QLabel("Loading...")
@@ -1578,7 +1604,8 @@ class GhostyTool(QMainWindow):
         self.network_info_status.setWordWrap(True)
         ip_layout.addRow(self.network_info_status)
         
-        ip_card.layout.addLayout(ip_layout)
+        ip_card.layout.addWidget(self.network_info_details)
+        self.network_worker = None
         layout.addWidget(ip_card)
         
         # DNS & Speed Row
@@ -1597,18 +1624,21 @@ class GhostyTool(QMainWindow):
         # Speed Test Card
         speed_card = DashboardCard("SPEED TEST")
         self.speed_label = QLabel("Result: Not started")
-        self.speed_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.speed_label.setObjectName("MetricValue")
+        self.speed_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.speed_label.setWordWrap(True)
+        self.speed_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.speed_label.setObjectName("SpeedTestResult")
         speed_card.layout.addWidget(self.speed_label)
-        run_speed_btn = QPushButton("Run Speed Test")
-        run_speed_btn.setFixedHeight(35)
-        run_speed_btn.setObjectName("PrimaryBtn")
-        run_speed_btn.clicked.connect(self.run_speed_test)
-        speed_card.layout.addWidget(run_speed_btn)
+        self.run_speed_btn = QPushButton("Run Speed Test")
+        self.run_speed_btn.setFixedHeight(35)
+        self.run_speed_btn.setObjectName("PrimaryBtn")
+        self.run_speed_btn.clicked.connect(self.run_speed_test)
+        speed_card.layout.addWidget(self.run_speed_btn)
         # History label
         self.speed_history_label = QLabel("")
         self.speed_history_label.setObjectName("MutedText")
         self.speed_history_label.setWordWrap(True)
+        self.speed_history_label.setTextFormat(Qt.TextFormat.PlainText)
         speed_card.layout.addWidget(self.speed_history_label)
         self._refresh_speed_history()
         row_layout.addWidget(speed_card)
@@ -1634,13 +1664,24 @@ class GhostyTool(QMainWindow):
         
         layout.addStretch()
         self.content_stack.addWidget(page)
-        self.refresh_network_info()
+
+    def _set_network_info_visible(self, visible):
+        self.network_info_details.setVisible(visible)
+        self.network_privacy_label.setVisible(not visible)
+        self.show_network_info_btn.setText("Hide network info" if visible else "Show network info")
+        if visible and self.network_worker is None:
+            self.refresh_network_info()
+
+    def _hide_network_info(self):
+        if hasattr(self, "show_network_info_btn"):
+            self.show_network_info_btn.setChecked(False)
 
     def refresh_network_info(self):
-        if hasattr(self, "network_worker") and self.network_worker.isRunning():
+        if self.network_worker is not None and self.network_worker.isRunning():
             return
         self.refresh_ip_btn.setEnabled(False)
         self.network_info_status.setText("Refreshing network information…")
+        self.network_info_status.setToolTip("")
         self._network_info_generation = getattr(self, "_network_info_generation", 0) + 1
         generation = self._network_info_generation
         self.network_worker = NetworkWorker(task="ip")
@@ -1679,7 +1720,7 @@ class GhostyTool(QMainWindow):
             self.refresh_ip_btn.setEnabled(True)
         if result.get("error"):
             message = "Network diagnostic failed: " + str(result["error"])
-            self.log_signal.emit(message, "error")
+            self.log_signal.emit("Network information lookup failed." if task == "ip" else message, "error")
             if task == "ip":
                 for label in (self.local_ip_label, self.public_ip_label, self.isp_label, self.location_label):
                     label.setText("Unavailable")
@@ -1710,7 +1751,7 @@ class GhostyTool(QMainWindow):
                 notes.extend(error for error in errors if isinstance(error, str))
             self.network_info_status.setToolTip("\n".join(notes))
             if data.get("status") in {"partial", "unavailable"}:
-                self.log_signal.emit(status, "warning")
+                self.log_signal.emit("Some network information was unavailable.", "warning")
         elif task == "dns":
             self.dns_results_list.clear()
             for res in data if isinstance(data, list) else []:
@@ -2084,6 +2125,7 @@ class GhostyTool(QMainWindow):
         uninstall_btn.clicked.connect(self.uninstall_tools)
         
         update_all_btn = QPushButton("Update All")
+        update_all_btn.setVisible(sys.platform == "win32")
         update_all_btn.setMinimumHeight(45)
         update_all_btn.clicked.connect(self.update_all_apps)
         
@@ -3457,7 +3499,8 @@ class GhostyTool(QMainWindow):
             lines.append("[SPEED TEST HISTORY (last 3)]")
             lines.append(sub)
             for e in self._speedtest_history[:3]:
-                lines.append(f"  {e['time']}  {e['result'].replace(chr(10), '  ')}")
+                display = display_speed_test_result(e['result']).replace("\n", "  ")
+                lines.append(f"  {e['time']}  {display}")
 
         # ── Self-Diagnostics ─────────────────────────────────────────────────
         lines.append("")
@@ -3687,9 +3730,11 @@ class GhostyTool(QMainWindow):
         # Startup page selector
         startup_label = QLabel("Open on startup:")
         self._s_startup_page = QComboBox()
-        pages = [button.text() for button in self.nav_buttons]
-        self._s_startup_page.addItems(pages)
-        self._s_startup_page.setCurrentIndex(self._app_settings.get("startup_page", 0))
+        for page_index, button in enumerate(self.nav_buttons):
+            if page_index not in self._unavailable_nav:
+                self._s_startup_page.addItem(button.text(), page_index)
+        startup_row = self._s_startup_page.findData(self._app_settings.get("startup_page", 0))
+        self._s_startup_page.setCurrentIndex(max(0, startup_row))
         self._s_startup_page.currentIndexChanged.connect(self._save_general_settings)
         preferences.addRow(startup_label, self._s_startup_page)
         general_card.layout.addLayout(preferences)
@@ -3777,14 +3822,20 @@ class GhostyTool(QMainWindow):
         )
         self._gaming_admin_notice.setObjectName("AdminNotice")
         self._gaming_admin_notice.setWordWrap(True)
-        self._gaming_admin_notice.setVisible(not is_admin())
+        self._gaming_admin_notice.setVisible(sys.platform == "win32" and not is_admin())
         gm_card.layout.addWidget(self._gaming_admin_notice)
 
         gm_btn_row = QHBoxLayout()
 
-        _admin = is_admin()
+        _admin = sys.platform == "win32" and is_admin()
+        if sys.platform != "win32":
+            platform_note = QLabel("Gaming Mode is a Windows feature. Compatibility results may not include detected VRAM on this platform.")
+            platform_note.setObjectName("MutedText")
+            platform_note.setWordWrap(True)
+            gm_card.layout.addWidget(platform_note)
 
         self._gaming_enable_btn = QPushButton("Enable Gaming Mode")
+        self._gaming_enable_btn.setVisible(sys.platform == "win32")
         self._gaming_enable_btn.setFixedHeight(40)
         self._gaming_enable_btn.setEnabled(_admin)
         self._gaming_enable_btn.setToolTip(
@@ -3795,6 +3846,7 @@ class GhostyTool(QMainWindow):
         gm_btn_row.addWidget(self._gaming_enable_btn)
 
         self._gaming_revert_btn = QPushButton("Revert Captured Changes")
+        self._gaming_revert_btn.setVisible(sys.platform == "win32")
         self._gaming_revert_btn.setFixedHeight(40)
         self._gaming_revert_btn.setEnabled(_admin and self._app_settings.get("gaming_mode_active", False))
         self._gaming_revert_btn.setToolTip(
@@ -4374,7 +4426,7 @@ class GhostyTool(QMainWindow):
 
         self._app_settings["minimize_to_tray"] = self._s_minimize_tray.isChecked()
         self._app_settings["alert_refresh_sec"] = new_sec
-        self._app_settings["startup_page"] = self._s_startup_page.currentIndex()
+        self._app_settings["startup_page"] = self._s_startup_page.currentData()
         self._save_json(self.settings_path, self._app_settings)
 
         # Apply alert refresh interval live
@@ -4930,12 +4982,19 @@ rm -- "$0"
         self.log_signal.emit(f"Disk {self.main_disk} health status: {display_status}", "success" if "Healthy" in display_status or not status else "warning")
 
     def run_speed_test(self):
+        if not self.run_speed_btn.isEnabled():
+            return
+        self.run_speed_btn.setEnabled(False)
         self.log_signal.emit("Starting network speed test. Please wait...", "info")
         self.speed_label.setText("Testing...")
         self.speed_thread = SpeedTestWorker()
         self.speed_thread.result_ready.connect(self._on_speed_test_result)
         self.speed_thread.error_occurred.connect(self._on_speed_test_error)
+        self.speed_thread.finished.connect(self._on_speed_test_finished)
         self.speed_thread.start()
+
+    def _on_speed_test_finished(self):
+        self.run_speed_btn.setEnabled(True)
 
     def notify_tray(self, title, message, icon=QSystemTrayIcon.MessageIcon.Information, ms=4000):
         """Show a system tray notification if the tray icon is available."""
@@ -4968,11 +5027,11 @@ rm -- "$0"
             self.speed_history_label.setText("")
             return
         lines = []
-        for e in self._speedtest_history[:3]:
-            short = e['result'].replace('\n', '  ').replace('Download:', '↓').replace('Upload:', '↑').replace('Ping:', 'P:')
-            lines.append(f"<span style='color:#555'>{e['time']}</span> {short}")
-        self.speed_history_label.setText("<br>".join(lines))
-        self.speed_history_label.setTextFormat(Qt.TextFormat.RichText)
+        for entry in self._speedtest_history[:3]:
+            display = display_speed_test_result(entry["result"])
+            summary = " · ".join(display.replace("Download:", "↓").replace("Upload:", "↑").splitlines())
+            lines.append(f"{entry['time']}\n{summary}")
+        self.speed_history_label.setText("\n\n".join(lines))
 
     def flush_dns(self):
         self.log_signal.emit("Flushing DNS cache...", "info")
@@ -5111,6 +5170,10 @@ rm -- "$0"
             QMessageBox.information(self, "Maintenance", res)
 
     def run_disk_cleanup(self):
+        if sys.platform != "win32":
+            self.run_system_maintenance()
+            return
+
         reply = QMessageBox.question(
             self, "Confirm Cleanup",
             "This will remove temporary files, update caches, and shader caches.\n\nProceed?",
@@ -5123,32 +5186,27 @@ rm -- "$0"
         from src.core.cleanup_engine import CleanupEngine
         engine = CleanupEngine()
 
-        if sys.platform == 'win32':
-            def finished(outcome):
-                self.recovery_controller._report(outcome)
-                success = "error" not in outcome and outcome.get("value", (False, ""))[0]
-                if success:
-                    self._session_deep_clean_done = True
-                    self.notify_tray("Cleanup Complete", "The approved cache changes were applied and verified.")
-                    self.log_activity("Deep cache cleanup completed")
-            self.recovery_controller.submit(engine.clean_disk_caches, finished)
-        else:
-            pm = self.pkg_manager or 'apt'
-            cmd = f"sudo {pm} clean && sudo {pm} autoremove -y"
-            self.log_signal.emit(f"Running Linux cleanup ({pm})...", "info")
-            subprocess.Popen(["bash", "-c", cmd], shell=False)
-            self.log_signal.emit("Linux cleanup started in background.", "success")
-            self.log_activity(f"Linux system cleanup started ({pm})")
+        def finished(outcome):
+            self.recovery_controller._report(outcome)
+            success = "error" not in outcome and outcome.get("value", (False, ""))[0]
+            if success:
+                self._session_deep_clean_done = True
+                self.notify_tray("Cleanup Complete", "The approved cache changes were applied and verified.")
+                self.log_activity("Deep cache cleanup completed")
+        self.recovery_controller.submit(engine.clean_disk_caches, finished)
 
-    def run_windows_update_check(self):
-        if sys.platform == 'win32':
-            self.log_signal.emit("Checking for Windows Updates...", "info")
-            self.update_status.setText("Status: Checking...")
-            threading.Thread(target=self._update_check_thread, daemon=True).start()
+    def check_system_updates(self):
+        if sys.platform == "win32":
+            target = self._update_check_thread
+        elif sys.platform == "darwin":
+            target = self._macos_update_check_thread
+        elif self.pkg_manager == "apt":
+            target = self._linux_update_check_thread
         else:
-            self.log_signal.emit("Checking for Linux Updates...", "info")
-            self.update_status.setText("Status: Checking...")
-            threading.Thread(target=self._linux_update_check_thread, daemon=True).start()
+            self.log_signal.emit("Use your distribution’s package manager to check for updates.", "info")
+            return
+        self.update_status.setText("Status: Checking…")
+        threading.Thread(target=target, daemon=True).start()
 
     def _update_check_thread(self):
         try:
@@ -5164,7 +5222,7 @@ rm -- "$0"
             search_result = update_searcher.Search("IsInstalled=0 and Type='Software'")
             count = search_result.Updates.Count
             
-            self.update_status.setText(f"Status: {count} updates available")
+            self.system_update_status_signal.emit(f"Status: {count} updates available")
             if count > 0:
                 self.log_signal.emit(f"Windows Update check finished: {count} updates available.", "info")
             else:
@@ -5177,13 +5235,13 @@ rm -- "$0"
                 res = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000))
                 if res.returncode == 0:
                     count = int(res.stdout.strip() or 0)
-                    self.update_status.setText(f"Status: {count} updates available")
+                    self.system_update_status_signal.emit(f"Status: {count} updates available")
                     self.log_signal.emit(f"Windows Update check finished: {count} updates available.", "info")
                 else:
                     raise Exception(res.stderr)
             except Exception as e2:
                 logger.error(f"Fallback update check failed: {e2}")
-                self.update_status.setText("Status: Check failed")
+                self.system_update_status_signal.emit("Status: Check failed")
                 self.log_signal.emit(f"Windows Update check failed: {e}", "error")
         finally:
             try:
@@ -5193,24 +5251,32 @@ rm -- "$0"
 
     def _linux_update_check_thread(self):
         from src.utils.helpers import run_command
-        try:
-            res = run_command(["apt", "list", "--upgradable"])
-            lines = [l for l in res.stdout.split('\n') if l and '/' in l]
-            count = len(lines)
-            self.update_status.setText(f"Status: {count} updates found")
-            self.log_signal.emit(f"Linux update check finished: {count} updates found.", "info")
-        except Exception as e:
-            logger.error(f"Error checking updates: {e}")
-            self.log_signal.emit(f"Linux update check failed: {e}", "error")
+
+        result = run_command(["apt", "list", "--upgradable"])
+        if result.returncode != 0:
+            self.system_update_status_signal.emit("Status: Check failed")
+            self.log_signal.emit(result.stderr.strip() or "APT update check failed.", "error")
+            return
+        count = sum("/" in line for line in result.stdout.splitlines())
+        self.system_update_status_signal.emit(f"Status: {count} updates found")
+        self.log_signal.emit(f"APT lists {count} available updates from its local package index.", "info")
+
+    def _macos_update_check_thread(self):
+        from src.utils.helpers import run_command
+
+        result = run_command(["/usr/sbin/softwareupdate", "--list"], timeout=120)
+        if result.returncode != 0:
+            self.system_update_status_signal.emit("Status: Check failed")
+            self.log_signal.emit(result.stderr.strip() or "macOS Software Update check failed.", "error")
+            return
+        self.system_update_status_signal.emit("Status: Check complete · see Activity log")
+        output = "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())
+        self.log_signal.emit(output or "macOS Software Update returned no details.", "info")
 
     def install_windows_updates(self):
-        if sys.platform == 'win32':
+        if sys.platform == "win32":
             self.log_signal.emit("Initiating Windows Update installation (GUI)...", "info")
             subprocess.run(["control", "update"], shell=False, creationflags=CREATE_NO_WINDOW)
-        else:
-            self.log_signal.emit("Initiating Linux Update installation...", "info")
-            self.log_signal.emit("Running 'apt upgrade'...", "info")
-            subprocess.Popen(["bash", "-c", "sudo apt-get upgrade -y"], shell=False)
 
     def create_restore_point(self):
         self.log_signal.emit("Creating System Restore Point...", "info")
@@ -5347,7 +5413,7 @@ rm -- "$0"
         tray_menu.addSeparator()
         
         # 2. Quick Actions
-        clean_action = QAction("Quick Clean", self)
+        clean_action = QAction("Quick Clean" if sys.platform == "win32" else "Review Maintenance", self)
         clean_action.triggered.connect(self.run_disk_cleanup)
         tray_menu.addAction(clean_action)
         
@@ -5573,8 +5639,9 @@ rm -- "$0"
         info.append(HardwareInfo.get_disk_health())
         info.append("\n--- Battery Info ---")
         info.append(HardwareInfo.get_battery_info())
-        info.append("\n--- RAM WHEA Errors ---")
-        info.append(HardwareInfo.get_ram_whea_errors())
+        if sys.platform == "win32":
+            info.append("\n--- RAM WHEA Errors ---")
+            info.append(HardwareInfo.get_ram_whea_errors())
         self.hw_info_text.setText("\n".join(info))
 
     def setup_event_viewer_page(self):
@@ -5720,9 +5787,12 @@ rm -- "$0"
             event.accept()
 
     def hideEvent(self, a0):
+        self._hide_network_info()
         if hasattr(self, "authenticator_page"):
             self.lock_vault()
         super().hideEvent(a0)
 
     def changeEvent(self, event):
         super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
+            self._hide_network_info()

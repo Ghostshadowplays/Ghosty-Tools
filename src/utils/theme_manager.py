@@ -324,6 +324,7 @@ class ThemeManager:
             QLabel#WorkspaceTitle {{ font-size: 14px; font-weight: 600; }}
             QLabel#HeroEyebrow {{ color: {colors["accent_text"]}; font-size: 11px; font-weight: 600; letter-spacing: 2px; }}
             QLabel#HeroTitle {{ font-family: "Space Grotesk", "Inter", "Segoe UI"; font-size: 26px; font-weight: 700; }}
+            QLabel#SpeedTestResult {{ color: {colors["card_text"]}; font-size: 17px; font-weight: 600; }}
             QLabel#MetricValue {{ font-family: "Space Grotesk", "Inter", "Segoe UI"; font-size: 26px; font-weight: 700; }}
             QFrame#DashboardHero {{
                 background: {hero_background}; border: 1px solid {border};

@@ -135,6 +135,38 @@ class WorkspaceTests(unittest.TestCase):
             notify.assert_not_called()
             report.assert_called_once()
 
+    def test_network_info_requires_reveal_and_stays_hidden_after_async_result(self):
+        window = self.window
+        window._hide_network_info()
+        worker = Mock()
+        worker.isRunning.return_value = True
+        with (patch.dict(window.__dict__, {"network_worker": None, "_network_info_generation": 0}),
+              patch("src.gui.main_window.NetworkWorker", return_value=worker) as factory):
+            window.switch_page(3)
+            self.assertFalse(window.network_info_details.isVisible())
+            self.assertEqual(window.show_network_info_btn.text(), "Show network info")
+            factory.assert_not_called()
+
+            window.show_network_info_btn.click()
+            self.assertTrue(window.network_info_details.isVisible())
+            self.assertEqual(window.show_network_info_btn.text(), "Hide network info")
+            factory.assert_called_once_with(task="ip")
+            worker.start.assert_called_once()
+            window.show_network_info_btn.click()
+            worker.finished.connect.call_args.args[0]({
+                "task": "ip", "data": {"public_ip": "203.0.113.9", "location": "Example City"},
+            })
+            self.assertFalse(window.public_ip_label.isVisible())
+            self.assertFalse(window.location_label.isVisible())
+
+            window.show_network_info_btn.click()
+            self.assertTrue(window.public_ip_label.isVisible())
+            window.switch_page(0)
+            window.switch_page(3)
+            self.assertFalse(window.network_info_details.isVisible())
+            factory.assert_called_once()
+        window.switch_page(0)
+
     def test_partial_ip_lookup_keeps_public_address_and_explains_missing_metadata(self):
         self.window.refresh_ip_btn.setEnabled(False)
         self.window._on_network_task_finished({"task": "ip", "data": {"local_ip": "192.168.1.10", "public_ip": "8.8.8.8",

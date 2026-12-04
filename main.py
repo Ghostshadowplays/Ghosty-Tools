@@ -64,6 +64,38 @@ def global_exception_handler(exctype, value, tb):
     # Still call the default handler
     sys.__excepthook__(exctype, value, tb)
 
+def smoke_test_ui():
+    """Verify bundled Qt widgets and assets without starting system workers."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from src.gui.dashboard import DashboardPage
+    from src.gui.user_guide import UserGuide
+    from src.utils.helpers import get_resource_path
+    from src.utils.theme_manager import ThemeManager
+
+    app = QApplication([sys.argv[0]])
+    with TemporaryDirectory() as directory:
+        theme = ThemeManager(os.path.join(directory, "theme.json"))
+        app.setStyleSheet(theme.get_stylesheet())
+        dashboard = DashboardPage()
+        dashboard.apply_theme(theme.get_theme_colors())
+        dashboard.resize(1050, 780)
+        dashboard.show()
+        guide = UserGuide(dashboard)
+        guide.show()
+        app.processEvents()
+        if dashboard.grab().isNull() or guide.grab().isNull():
+            raise RuntimeError("Qt could not render the bundled dashboard or User Guide.")
+        if dashboard.mascot_label.pixmap().isNull() or guide.topics.count() == 0:
+            raise RuntimeError("The bundled mascot or User Guide is missing.")
+        if not Path(get_resource_path("config/version.json")).is_file():
+            raise RuntimeError("The bundled version file is missing.")
+        guide.close()
+        dashboard.close()
+    print(f"Ghosty Tools UI smoke test passed on {sys.platform} ({app.platformName()}).")
+
+
 def main():
     """Main entry point for Ghosty Tools."""
     log_file = setup_logging()
@@ -93,4 +125,7 @@ def main():
         sys.exit(1)
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--ui-smoke-test"]:
+        smoke_test_ui()
+    else:
+        main()

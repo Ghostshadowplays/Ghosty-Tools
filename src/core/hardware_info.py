@@ -16,10 +16,15 @@ class HardwareInfo:
             proc = run_command(cmd)
             result = proc.stdout.strip()
             return result if result else "No disk data returned. Administrator privileges may be required."
+        elif sys.platform == "darwin":
+            result = run_command(["/usr/sbin/diskutil", "info", "/"])
+            if result.returncode == 0 and result.stdout.strip():
+                return result.stdout.strip()
+            return result.stderr.strip() or "Startup volume information is unavailable."
         elif sys.platform == "linux":
             import shutil
             if not shutil.which("smartctl"):
-                return "smartmontools not installed. Run: sudo apt install smartmontools"
+                return "SMART diagnostics require smartmontools. Install it with your distribution’s package manager."
             # Try to detect drives dynamically
             import os
             drives = [f"/dev/{d}" for d in os.listdir("/dev") if d.startswith(("sd", "nvme", "hd"))]

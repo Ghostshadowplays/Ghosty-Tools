@@ -19,6 +19,7 @@ speedtest = None
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from src.core.security_scanner import SecurityScanner
+from src.core.speed_test import valid_server_latency
 
 logger = logging.getLogger(__name__)
 
@@ -69,10 +70,13 @@ class SpeedTestWorker(QThread):
                 st._headers['User-Agent'] = user_agent
 
             st.get_best_server()
+            latency = st.results.ping
+            if not valid_server_latency(latency):
+                self.error_occurred.emit("The test server did not return a valid latency reading. Try again.")
+                return
             download_speed = st.download() / 1_000_000
             upload_speed = st.upload() / 1_000_000
-            ping = st.results.ping
-            result_text = f"Download: {download_speed:.2f} Mbps\nUpload: {upload_speed:.2f} Mbps\nPing: {ping:.2f} ms"
+            result_text = f"Download: {download_speed:.2f} Mbps\nUpload: {upload_speed:.2f} Mbps\nLatency: {latency:.2f} ms"
             self.result_ready.emit(result_text)
         except Exception as e:
             error_msg = str(e)
@@ -683,7 +687,10 @@ class NetworkWorker(QThread):
             else:
                 result["error"] = "Unsupported network diagnostic"
         except Exception as error:
-            logger.exception("Network diagnostic failed")
+            if self.task == "ip":
+                logger.error("Network information lookup failed")
+            else:
+                logger.exception("Network diagnostic failed")
             result["error"] = str(error)
         self.finished.emit(result)
 

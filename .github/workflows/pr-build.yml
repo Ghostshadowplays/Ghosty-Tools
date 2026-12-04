@@ -59,7 +59,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xclip xsel dpkg-dev
+          sudo apt-get install -y xclip xsel dpkg-dev libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0
 
       - name: Install dependencies
         run: |
@@ -76,36 +76,18 @@ jobs:
           mv "dist/$PYINSTALLER_EXECUTABLE" "dist/$OUTPUT_BINARY"
           test -s "dist/$OUTPUT_BINARY"
 
+      - name: Smoke test packaged Linux and macOS UI
+        if: runner.os != 'Windows'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          OUTPUT_BINARY: ${{ matrix.binary }}
+        run: '"dist/$OUTPUT_BINARY" --ui-smoke-test'
+
       - name: Build Linux DEB package
         if: runner.os == 'Linux'
         run: |
-          set -euo pipefail
-          version=$(jq -er '.version' config/version.json)
-          if ! [[ "$version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Invalid version in config/version.json: $version"
-            exit 1
-          fi
-          VERSION_NUMBER="${version#v}"
-          dpkg --validate-version "$VERSION_NUMBER"
-
-          mkdir -p ghostytools_amd64/DEBIAN ghostytools_amd64/usr/bin
-          cp dist/GhostyTools-Linux-x64 ghostytools_amd64/usr/bin/ghostytools
-          chmod +x ghostytools_amd64/usr/bin/ghostytools
-
-          cat <<EOF > ghostytools_amd64/DEBIAN/control
-          Package: ghostytools
-          Version: ${VERSION_NUMBER}
-          Section: utils
-          Priority: optional
-          Architecture: amd64
-          Maintainer: Ghostshadow <ghosty@ghostyware.com>
-          Description: Professional All-in-One Cross-Platform Optimization & Security Suite
-           Ghosty Tools is a high-performance, modular utility designed to secure and optimize Linux environments.
-          EOF
-
-          dpkg-deb --build ghostytools_amd64
-          mv ghostytools_amd64.deb dist/GhostyTools-Linux-x64.deb
-          test -s dist/GhostyTools-Linux-x64.deb
+          bash .github/scripts/build-linux-deb.sh dist/GhostyTools-Linux-x64 \
+            "$(jq -er '.version' config/version.json)" dist/GhostyTools-Linux-x64.deb
 
       - name: Generate artifact checksum
         env:

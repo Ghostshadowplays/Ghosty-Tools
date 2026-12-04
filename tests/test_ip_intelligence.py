@@ -216,7 +216,8 @@ class IpIntelligenceTests(unittest.TestCase):
         worker = NetworkWorker(task="ip")
         worker.finished.connect(result.append)
         with (patch.object(NetworkTools, "get_ip_intelligence", side_effect=RuntimeError("Fixture failure")),
-              self.assertLogs("src.core.workers", level="ERROR")):
+              self.assertLogs("src.core.workers", level="ERROR") as logged):
             worker.run()
         self.assertEqual(result[0]["task"], "ip")
         self.assertEqual(result[0]["error"], "Fixture failure")
+        self.assertNotIn("Fixture failure", "\n".join(logged.output))

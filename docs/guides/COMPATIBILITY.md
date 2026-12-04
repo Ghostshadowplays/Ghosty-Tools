@@ -21,6 +21,9 @@ X11 or Wayland, and **macOS** (limited).
 | Network Guardian repairs | ✅ DHCP renew/restore, automatic DNS, route removal, DNS flush, Winsock/TCP-IP reset | ⚠️ DNS flush (systemd-resolved) only | ❌ Diagnostics only |
 | Full System Maintenance | ✅ 8 phases, recovery-backed settings | ⚠️ APT systems only; other distributions report "nothing changed" | ⚠️ Volume verification and Homebrew cleanup |
 | Debloat, registry tweaks, Tidy Desktop, Game Analyzer, Event Viewer | ✅ | ❌ Hidden or platform notice | ❌ Hidden or platform notice |
+| System update check | ✅ Windows Update | ⚠️ APT only, reads the local package index | ✅ macOS Software Update listing. Install through System Settings. |
+| Quick Cleanup / Deep Cleanup | ✅ Available with an operation preview | ⚠️ Review cleanup steps in Full System Maintenance | ⚠️ Review Homebrew cleanup in Full System Maintenance if Homebrew is available |
+| Windows Services panel | ✅ Available | ❌ Hidden | ❌ Hidden |
 | LibreHardwareMonitor sensors | ✅ | ❌ | ❌ |
 | Startup manager | ✅ Registry Run key | ✅ `.desktop` autostart | ❌ |
 
@@ -33,6 +36,18 @@ X11 or Wayland, and **macOS** (limited).
 * **Linux:** maintenance and some security checks need `sudo`. When a command is missing or permission is
   denied, the step is reported as failed or unavailable. It is never reported as successful.
 * **macOS:** commands that need `sudo` are not run automatically.
+
+## Native builds
+
+The PR and release workflows build on their target operating systems and render the packaged Dashboard
+and User Guide with Qt’s offscreen plugin. The smoke check runs no maintenance or network requests.
+
+- **Linux x64:** on Linux, run `bash build_linux.sh` to build and check the standalone binary. The CI
+  Debian package also installs an application-menu launcher and icon.
+- **macOS arm64:** on an Apple Silicon Mac, use a native Python environment, install
+  `requirements.txt` and PyInstaller, then run `python -m PyInstaller ghosty_tools.spec --clean --noconfirm`.
+  Check the output with `QT_QPA_PLATFORM=offscreen dist/GhostyTools --ui-smoke-test`.
+  The published artifact is a standalone executable.
 
 ## Known limitations
 

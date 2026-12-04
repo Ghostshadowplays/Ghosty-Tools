@@ -1,44 +1,16 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# Ghosty Tools Linux Build Script
-# This script installs dependencies and builds the standalone binary using PyInstaller
-
-# Exit on error
-set -e
-
-echo "Starting Ghosty Tools build process for Linux..."
-
-# Check for Python
-if ! command -v python3 &> /dev/null; then
-    echo "Error: Python 3 is not installed."
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+if [[ "$(uname -s)" != Linux ]]; then
+    echo "Run this script on a Linux host or inside a Linux VM or container." >&2
     exit 1
 fi
 
-# Check for pip
-if ! command -v pip3 &> /dev/null; then
-    echo "Error: pip3 is not installed."
-    exit 1
-fi
-
-# Create virtual environment
-echo "Creating virtual environment..."
-python3 -m venv venv
-source venv/bin/activate
-
-# Install dependencies
-echo "Installing dependencies from requirements.txt..."
-pip install -r requirements.txt
-
-# Install PyInstaller
-echo "Installing PyInstaller..."
-pip install pyinstaller
-
-# Build the application
-echo "Building the application using PyInstaller..."
-pyinstaller ghosty_tools.spec --clean --noconfirm
-
-echo "-------------------------------------------------------"
-echo "Build finished successfully!"
-echo "The Linux binary can be found in the 'dist' directory."
-echo "Note: Users will need xclip or xsel for clipboard support."
-echo "-------------------------------------------------------"
+venv_dir="${GHOSTY_LINUX_VENV:-.venv-linux}"
+python3 -m venv "$venv_dir"
+python="$venv_dir/bin/python"
+"$python" -m pip install -r requirements.txt pyinstaller
+"$python" -m PyInstaller ghosty_tools.spec --clean --noconfirm
+QT_QPA_PLATFORM=offscreen dist/GhostyTools --ui-smoke-test
+printf 'Built and checked %s\n' "$PWD/dist/GhostyTools"
