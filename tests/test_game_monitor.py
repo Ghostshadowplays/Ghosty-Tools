@@ -278,8 +278,12 @@ class PowerShell7LaunchTests(unittest.TestCase):
             env = {name: PS7_PATH}
             removed = clean_powershell_environment(env)
             self.assertEqual(len(removed), 4)  # includes the Microsoft Store build of PowerShell 7
-            left = [p.casefold() for p in env[name].split(os.pathsep)]
-            self.assertFalse([p for p in left if "\\powershell\\" in p or "microsoft.powershell_" in p], left)
+            left = [p.casefold().rstrip("\\") for p in env[name].split(os.pathsep)]
+            # Only the PowerShell 7 folders go. Other modules registered for Windows PowerShell stay (on the
+            # GitHub runner, SQL Server's ...\Tools\PowerShell\Modules), so check exactly the ones put in.
+            ps7 = [p.casefold() for p in PS7_PATH.split(os.pathsep) if "windowspowershell" not in p.casefold()]
+            self.assertEqual(sorted(p.casefold() for p in removed), sorted(ps7))
+            self.assertFalse(set(ps7) & set(left), left)
             self.assertIn(r"c:\windows\system32\windowspowershell\v1.0\modules",
                           [os.path.expandvars(p).casefold() for p in left])
 
