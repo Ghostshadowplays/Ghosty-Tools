@@ -430,7 +430,7 @@ class Spinner(QWidget):
         painter.end()
 
 
-def paint_neon_waves(width, height, first=None, second=None):
+def paint_neon_waves(width, height, first=None, second=None, background=None):
     """Render the premium backdrop to a pixmap: deep black/navy space lit by sharp diagonal
     purple and cyan beams, concentrated lens flares with soft bloom, and faint horizontal streaks.
 
@@ -447,9 +447,18 @@ def paint_neon_waves(width, height, first=None, second=None):
 
     # Deep negative space: black in the middle, the faintest navy towards the edges.
     base = QLinearGradient(QPointF(0, 0), QPointF(w, h))
-    base.setColorAt(0.0, QColor("#12033a"))
-    base.setColorAt(0.40, QColor("#010424"))
-    base.setColorAt(1.0, QColor("#001640"))
+    if background is not None and (first is not None or second is not None):
+        # Colour-theme version: a deep base built only from the theme's own colours, no navy.
+        def deep(colour, amount):
+            c, b = QColor(colour), QColor(background)
+            return QColor(*(round(x * amount + y * (1 - amount)) for x, y in zip(c.getRgb()[:3], b.getRgb()[:3])))
+        base.setColorAt(0.0, deep(first or "#D61CFF", 0.18))
+        base.setColorAt(0.40, QColor(background).darker(115))
+        base.setColorAt(1.0, deep(second or AQUA, 0.16))
+    else:
+        base.setColorAt(0.0, QColor("#12033a"))
+        base.setColorAt(0.40, QColor("#010424"))
+        base.setColorAt(1.0, QColor("#001640"))
     painter.fillRect(QRectF(0, 0, w, h), base)
 
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
@@ -523,8 +532,9 @@ def paint_neon_waves(width, height, first=None, second=None):
         # Recoloured for the main window's colour themes; the maintenance window keeps the defaults.
         purple = QColor(first or "#D61CFF")
         cyan = QColor(second or AQUA)
-        violet = QColor(*(round(a * 0.7 + b * 0.3) for a, b in zip(purple.getRgb()[:3], (90, 40, 255))))
-        blue = QColor(*(round(a * 0.6 + b * 0.4) for a, b in zip(cyan.getRgb()[:3], (40, 90, 255))))
+        # In-between shades come only from the theme's two colours, never a fixed blue.
+        violet = QColor(*(round(a * 0.75 + b * 0.25) for a, b in zip(purple.getRgb()[:3], cyan.getRgb()[:3])))
+        blue = QColor(*(round(a * 0.75 + b * 0.25) for a, b in zip(cyan.getRgb()[:3], purple.getRgb()[:3])))
         deep_violet = soft_violet = violet
         blue_a = blue_b = blue_c = blue
 

@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGr
                              QTreeWidgetItemIterator, QComboBox, QTextEdit, QLineEdit, QDialog, QFormLayout,
                              QApplication)
 from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot, QTimer, QSize
-from PyQt6.QtGui import QIcon, QFont, QColor, QTextCursor, QTextCharFormat, QKeySequence
+from PyQt6.QtGui import QIcon, QFont, QColor, QTextCursor, QTextCharFormat, QKeySequence, QPalette
 import psutil
 try:
     import winreg
@@ -89,7 +89,7 @@ class _DropZoneFrame(QFrame):
             "background-color: #1a1a1f; color: #888; }"
         )
         self._hover_style = (
-            "QFrame { border: 2px dashed #4158D0; border-radius: 8px; "
+            "QFrame { border: 2px dashed palette(highlight); border-radius: 8px; "
             "background-color: #1e1e2a; color: #aaa; }"
         )
         self.setStyleSheet(self._default_style)
@@ -303,9 +303,12 @@ class GhostyTool(QMainWindow):
 
 
     def apply_current_theme(self):
-        self.setStyleSheet(self.theme_manager.get_stylesheet())
         colors = self.theme_manager.get_theme_colors()
         accent = colors["primary"]
+        self._apply_accent_palette(colors)
+        self.setStyleSheet(self.theme_manager.get_stylesheet())
+        for widget, markdown in getattr(self, "_themed_markdown", []):
+            widget.setMarkdown(markdown)
         style = self.theme_manager.style_settings()
         if hasattr(self, "dashboard"):
             self.dashboard.apply_theme(colors, style)
@@ -333,6 +336,28 @@ class GhostyTool(QMainWindow):
             self.appearance_dialog.update_preset_buttons()
         if hasattr(self, "alerts_widget_layout"):
             self.refresh_system_alerts()
+
+    @staticmethod
+    def _apply_accent_palette(colors):
+        """Older pages and dialogs use palette(highlight) / palette(link) in their styles, and Qt
+        uses the palette for selections and links. Point those roles at the colour theme so no
+        built-in blue leaks into a theme that has none."""
+        app = QApplication.instance()
+        if app is None:
+            return
+        accent = QColor(colors["primary"])
+        light_background = QColor(colors["background"]).lightness() > 150
+        palette = app.palette()
+        ink = QColor("#11151b") if accent.lightness() > 140 else QColor("#ffffff")
+        link = accent.darker(130) if light_background else accent.lighter(118)
+        for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive, QPalette.ColorGroup.Disabled):
+            palette.setColor(group, QPalette.ColorRole.Highlight, accent)
+            palette.setColor(group, QPalette.ColorRole.HighlightedText, ink)
+            palette.setColor(group, QPalette.ColorRole.Link, link)
+            palette.setColor(group, QPalette.ColorRole.LinkVisited, QColor(colors["secondary"]))
+            if hasattr(QPalette.ColorRole, "Accent"):
+                palette.setColor(group, QPalette.ColorRole.Accent, accent)
+        app.setPalette(palette)
 
     # ── Theme style and Guide mode ───────────────────────────────────────
     def set_design_style(self, style_name):
@@ -775,7 +800,7 @@ class GhostyTool(QMainWindow):
         elif level == "success": color = "#6a9955"
         elif level == "warning": color = "#d7ba7d"
         elif level == "debug": color = "#808080"
-        elif level == "info": color = "#569cd6"
+        elif level == "info": color = QApplication.palette().color(QPalette.ColorRole.Highlight).name()
         
         # Progress/Status indicator detection
         is_progress = "%" in message or "█" in message or "▒" in message
@@ -1664,7 +1689,7 @@ class GhostyTool(QMainWindow):
         speed_card = DashboardCard("SPEED TEST")
         self.speed_label = QLabel("Result: Not started")
         self.speed_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.speed_label.setStyleSheet("color: #4158D0; font-size: 18px; font-weight: bold; margin: 10px 0;")
+        self.speed_label.setStyleSheet("color: palette(highlight); font-size: 18px; font-weight: bold; margin: 10px 0;")
         speed_card.layout.addWidget(self.speed_label)
         run_speed_btn = QPushButton("Run Speed Test")
         run_speed_btn.setFixedHeight(35)
@@ -1953,7 +1978,7 @@ class GhostyTool(QMainWindow):
             }
             QTreeWidget::item { padding: 8px; border-bottom: 1px solid #25252b; }
             QTreeWidget::item:alternate { background-color: #202025; }
-            QTreeWidget::item:selected { background-color: #4158D0; color: white; }
+            QTreeWidget::item:selected { background-color: palette(highlight); color: white; }
             QHeaderView::section {
                 background-color: #25252b;
                 color: #888;
@@ -2978,7 +3003,7 @@ class GhostyTool(QMainWindow):
         tabs.setStyleSheet("""
             QTabWidget::pane { border: 1px solid #333; border-radius: 10px; background-color: #1a1a1f; top: -1px; }
             QTabBar::tab { background: #25252b; color: #888; padding: 10px 20px; border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 5px; }
-            QTabBar::tab:selected { background: #1a1a1f; color: white; border-bottom: 2px solid #4158D0; }
+            QTabBar::tab:selected { background: #1a1a1f; color: white; border-bottom: 2px solid palette(highlight); }
         """)
         
         # Generator Tab
@@ -3399,10 +3424,10 @@ class GhostyTool(QMainWindow):
         
         ver_label = QLabel(f"Ghosty Tool {ver}")
         ver_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        ver_label.setStyleSheet("font-size: 22px; font-weight: bold; color: #4158D0;")
+        ver_label.setStyleSheet("font-size: 22px; font-weight: bold; color: palette(highlight);")
         info_card_layout.addWidget(ver_label)
         
-        site_label = QLabel('Official Website: <a href="https://ghostyware.com" style="color: #4158D0; text-decoration: none;">ghostyware.com</a>')
+        site_label = QLabel('Official Website: <a href="https://ghostyware.com" style="text-decoration: none;">ghostyware.com</a>')
         site_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         site_label.setOpenExternalLinks(True)
         info_card_layout.addWidget(site_label)
@@ -3413,15 +3438,18 @@ class GhostyTool(QMainWindow):
         features_text = QTextEdit()
         features_text.setReadOnly(True)
         features_text.setMinimumHeight(260)
-        features_text.setMarkdown(
+        features_markdown = (
             bundled_release_notes(ver).partition("\n")[2] or "See the release notes on GitHub for this version."
         )
+        features_text.setMarkdown(features_markdown)
+        # Links in Markdown take the theme's link colour when laid out, so re-render on theme change.
+        self._themed_markdown = [(features_text, features_markdown)]
         features_card.layout.addWidget(features_text)
         layout.addWidget(features_card)
 
         thanks_label = QLabel(
             'Built by GhostShadow_Plays. Special thanks to '
-            '<a href="https://github.com/haywardgg" style="color: #4158D0; text-decoration: none;">haywardgg</a>'
+            '<a href="https://github.com/haywardgg" style="text-decoration: none;">haywardgg</a>'
             ' — systems admin, vibe coder from Manchester, and founder of a chill coding community '
             'where devs share projects, help each other out, and keep it low-pressure.'
         )
@@ -3652,7 +3680,7 @@ class GhostyTool(QMainWindow):
 
         title = QLabel("Full System Report")
         title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
-        title.setStyleSheet("color: #4158D0;")
+        title.setStyleSheet("color: palette(highlight);")
         vbox.addWidget(title)
 
         saved_lbl = QLabel(f"Saved to: {saved_path}")
@@ -3684,8 +3712,8 @@ class GhostyTool(QMainWindow):
         submit_btn = QPushButton("Submit to GhostyWare Support")
         submit_btn.setFixedHeight(34)
         submit_btn.setStyleSheet(
-            "QPushButton { background-color: #4158D0; border: none; border-radius: 6px; "
-            "color: white; font-weight: bold; padding: 0 14px; } QPushButton:hover { background-color: #4b6de3; }"
+            "QPushButton { background-color: palette(highlight); border: none; border-radius: 6px; "
+            "color: palette(highlighted-text); font-weight: bold; padding: 0 14px; } QPushButton:hover { background-color: palette(link); }"
         )
         def _submit_to_support():
             QApplication.clipboard().setText(report_text)
@@ -4032,9 +4060,9 @@ class GhostyTool(QMainWindow):
             "" if _admin else "Requires administrator privileges — click Elevate in the toolbar"
         )
         self._gaming_enable_btn.setStyleSheet(
-            "QPushButton { background-color: #4158D0; color: white; font-weight: bold; "
+            "QPushButton { background-color: palette(highlight); color: palette(highlighted-text); font-weight: bold; "
             "border-radius: 7px; border: none; }"
-            "QPushButton:hover { background-color: #4b6de3; }"
+            "QPushButton:hover { background-color: palette(link); }"
             "QPushButton:disabled { background-color: #25252b; color: #555; }"
         )
         self._gaming_enable_btn.clicked.connect(self._toggle_gaming_mode)
@@ -4082,7 +4110,7 @@ class GhostyTool(QMainWindow):
         self._game_name_input.setStyleSheet(
             "QLineEdit { background-color: #1e1e24; border: 1px solid #333; border-radius: 6px; "
             "padding: 4px 8px; color: #d4d4d4; }"
-            "QLineEdit:focus { border: 1px solid #4158D0; }"
+            "QLineEdit:focus { border: 1px solid palette(highlight); }"
         )
         self._game_name_input.returnPressed.connect(self._analyze_game_compat)
         search_row.addWidget(self._game_name_input)
@@ -4090,9 +4118,9 @@ class GhostyTool(QMainWindow):
         analyze_btn = QPushButton("Analyze")
         analyze_btn.setFixedHeight(36)
         analyze_btn.setStyleSheet(
-            "QPushButton { background-color: #4158D0; border: none; border-radius: 6px; "
-            "color: white; font-weight: bold; padding: 0 18px; }"
-            "QPushButton:hover { background-color: #4b6de3; }"
+            "QPushButton { background-color: palette(highlight); border: none; border-radius: 6px; "
+            "color: palette(highlighted-text); font-weight: bold; padding: 0 18px; }"
+            "QPushButton:hover { background-color: palette(link); }"
         )
         analyze_btn.clicked.connect(self._analyze_game_compat)
         search_row.addWidget(analyze_btn)
@@ -4575,7 +4603,7 @@ class GhostyTool(QMainWindow):
             verdict_color, verdict_text = "#f44747", "Not Recommended"
 
         self._game_results_text.setHtml(
-            f"<h3 style='color:#4158D0; margin:0 0 6px 0;'>{game_name}</h3>"
+            f"<h3 style='color:{QApplication.palette().color(QPalette.ColorRole.Highlight).name()}; margin:0 0 6px 0;'>{game_name}</h3>"
             f"<p style='color:{verdict_color}; font-size:14px; margin:0 0 10px 0;'>"
             f"<b>Compatibility Score: {score}/100 &mdash; {verdict_text}</b></p>"
             f"<table style='width:100%; border-collapse:collapse;'>"
@@ -5753,8 +5781,8 @@ rm -- "$0"
         self.lhm_download_btn = QPushButton("⬇  Install LibreHardwareMonitor")
         self.lhm_download_btn.setFixedHeight(34)
         self.lhm_download_btn.setStyleSheet(
-            "QPushButton { background-color: #4158D0; color: white; font-weight: bold; border-radius: 6px; border: none; }"
-            "QPushButton:hover { background-color: #4b6de3; }"
+            "QPushButton { background-color: palette(highlight); color: palette(highlighted-text); font-weight: bold; border-radius: 6px; border: none; }"
+            "QPushButton:hover { background-color: palette(link); }"
         )
         self.lhm_download_btn.clicked.connect(self._install_lhm_winget)
         self.lhm_download_btn.hide()
@@ -5842,7 +5870,7 @@ rm -- "$0"
                 border-bottom: 1px solid #222;
             }
             QListWidget::item:selected {
-                background-color: #4158D0;
+                background-color: palette(highlight);
                 color: white;
             }
         """)
@@ -5854,13 +5882,13 @@ rm -- "$0"
         refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         refresh_btn.setStyleSheet("""
             QPushButton {
-                background-color: #4158D0;
-                color: white;
+                background-color: palette(highlight);
+                color: palette(highlighted-text);
                 font-weight: bold;
                 border-radius: 8px;
             }
             QPushButton:hover {
-                background-color: #4b6de3;
+                background-color: palette(link);
             }
         """)
         refresh_btn.clicked.connect(self.refresh_events)
@@ -5946,13 +5974,13 @@ rm -- "$0"
         report_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         report_btn.setStyleSheet("""
             QPushButton {
-                background-color: #4158D0;
-                color: white;
+                background-color: palette(highlight);
+                color: palette(highlighted-text);
                 font-weight: bold;
                 border-radius: 8px;
             }
             QPushButton:hover {
-                background-color: #4b6de3;
+                background-color: palette(link);
             }
         """)
         report_btn.clicked.connect(self.show_system_report)

@@ -120,7 +120,7 @@ class CircularProgressBar(QWidget):
         painter.setPen(self.palette().windowText().color())
         painter.setFont(QFont("Segoe UI", 38, QFont.Weight.DemiBold))
         painter.drawText(QRectF(0, 0, 110, 63), Qt.AlignmentFlag.AlignLeft, str(self._value) if self._has_reading else "—")
-        painter.setPen(QColor("#81958e"))
+        painter.setPen(getattr(self, "muted", QColor("#81958e")))
         painter.setFont(QFont("Segoe UI", 11))
         painter.drawText(QRectF(114, 29, 90, 28), Qt.AlignmentFlag.AlignLeft, "/ 100")
         painter.setPen(self._color)
@@ -129,7 +129,7 @@ class CircularProgressBar(QWidget):
         painter.setPen(Qt.PenStyle.NoPen)
         for index in range(20):
             active = self._value > index * 5
-            painter.setBrush(self._color if active else QColor("#293b35"))
+            painter.setBrush(self._color if active else getattr(self, "track", QColor("#293b35")))
             painter.drawRoundedRect(QRectF(index * 10.5, 96, 7, 5), 1.5, 1.5)
 
 
@@ -679,9 +679,14 @@ class DashboardPage(QWidget):
         track = QColor(*(round(a * 0.85 + b * 0.15) for a, b in zip(surface.getRgb()[:3], text.getRgb()[:3]))).name()
         self.cpu_card.set_color(colors["primary"], track, colors["text"])
         self.mem_card.set_color(colors["secondary"], track, colors["text"])
-        self.gpu_card.set_color(colors.get("tertiary", "#c5adf3"), track, colors["text"])
-        self.net_card.set_colors(colors.get("tertiary", "#c5adf3"), colors["primary"])
+        primary, secondary = QColor(colors["primary"]), QColor(colors["secondary"])
+        mix = QColor(*(round((a + b) / 2) for a, b in zip(primary.getRgb()[:3], secondary.getRgb()[:3]))).name()
+        self.gpu_card.set_color(colors.get("tertiary", mix), track, colors["text"])
+        self.net_card.set_colors(colors["primary"], colors["secondary"])
         self.health_circle._color = QColor(colors["primary"])
+        self.health_circle.track = QColor(track)
+        self.health_circle.muted = QColor(colors["text"]).darker(160) if QColor(colors["background"]).lightness() < 150 \
+            else QColor(colors["text"]).lighter(250)
         self._show_mascot = bool(style.get("mascot", True))
         if style.get("neon"):
             self.mascot_label.setFixedSize(100, 96)
@@ -784,7 +789,7 @@ class BackdropWidget(QWidget):
         elif enabled:
             from src.gui.maintenance_window import paint_neon_waves
             self._opacity = 0.22 if light else 1.0
-            self._pixmap = paint_neon_waves(*self.RENDER_SIZE, first=first, second=second)
+            self._pixmap = paint_neon_waves(*self.RENDER_SIZE, first=first, second=second, background=background)
         else:
             self._pixmap = None
         self.update()

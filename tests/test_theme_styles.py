@@ -209,6 +209,27 @@ class ThemeStyleWindowTests(unittest.TestCase):
             manager = ThemeManager(str(path))
             self.assertEqual((manager.glass_level, manager.window_opacity), (100, 60))
 
+    def test_colour_theme_reaches_palette_links_and_backdrop(self):
+        from PyQt6.QtGui import QPalette
+        window = self.window
+        for style in ThemeManager.STYLES:
+            window.set_design_style(style)
+            for preset in ("Warm Ember", "Dark Forest", "Neon Rose"):
+                window.appearance_dialog.apply_preset(preset)
+                colours = window.theme_manager.get_theme_colors()
+                palette = QApplication.instance().palette()
+                self.assertEqual(palette.color(QPalette.ColorRole.Highlight).name(), colours["primary"].lower())
+                self.assertEqual(window.dashboard.net_card._colors, (colours["primary"], colours["secondary"]))
+        window.set_design_style("Ghosty")
+        window.appearance_dialog.apply_preset("Ghosty Neon")
+
+    def test_no_fixed_blue_left_in_page_styles(self):
+        root = Path(__file__).resolve().parents[1] / "src" / "gui"
+        for name in ("main_window.py", "dialogs.py", "dashboard.py"):
+            source = (root / name).read_text(encoding="utf-8").lower()
+            for blue in ("#4158d0", "#4b6de3", "#569cd6"):
+                self.assertNotIn(blue, source, f"{blue} in {name}")
+
     def test_theming_lives_only_in_settings(self):
         window = self.window
         for removed in ("style_combo", "appearance_btn", "guide_switch", "help_btn", "colour_options_btn"):

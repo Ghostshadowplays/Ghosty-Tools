@@ -11,7 +11,8 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QWidget, QProgressBar, QTextEdit, QTreeWidget, QTreeWidgetItem,
                              QCheckBox, QScrollArea, QFileDialog)
 from PyQt6.QtCore import Qt, pyqtSignal, QThread, QObject
-from PyQt6.QtGui import QFont, QColor, QIcon, QPixmap, QDragEnterEvent, QDropEvent
+from PyQt6.QtWidgets import QApplication
+from PyQt6.QtGui import QFont, QColor, QIcon, QPixmap, QDragEnterEvent, QDropEvent, QPalette
 from src.utils.theme_manager import ThemeManager
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
@@ -33,7 +34,7 @@ class MasterPasswordDialog(QDialog):
         layout.setSpacing(15)
 
         title = QLabel("Password Vault Login" if not self.is_new else "Setup Master Password")
-        title.setStyleSheet("font-size: 18px; font-weight: bold; color: #4158D0;")
+        title.setStyleSheet("font-size: 18px; font-weight: bold; color: palette(highlight);")
         layout.addWidget(title)
 
         self.password_entry = QLineEdit()
@@ -53,13 +54,13 @@ class MasterPasswordDialog(QDialog):
         self.btn.setFixedHeight(40)
         self.btn.setStyleSheet("""
             QPushButton {
-                background-color: #4158D0;
-                color: white;
+                background-color: palette(highlight);
+                color: palette(highlighted-text);
                 font-weight: bold;
                 border-radius: 5px;
             }
             QPushButton:hover {
-                background-color: #569cd6;
+                background-color: palette(link);
             }
         """)
         self.btn.clicked.connect(self.on_submit)
@@ -95,7 +96,7 @@ class HostsEditorDialog(QDialog):
         
         # Header
         header = QLabel("Hosts File Manager")
-        header.setStyleSheet("font-size: 18px; font-weight: bold; color: #4158D0;")
+        header.setStyleSheet("font-size: 18px; font-weight: bold; color: palette(highlight);")
         layout.addWidget(header)
         
         info = QLabel("Map hostnames to IP addresses. Use 127.0.0.1 to block unwanted domains (telemetry, ads, etc.).")
@@ -599,7 +600,7 @@ class UpdateDialog(QDialog):
         
         version_badge = QLabel(self.update_info.get("latest_version", "v8.0.0"))
         version_badge.setStyleSheet("""
-            background-color: #4158D0;
+            background-color: palette(highlight);
             color: white;
             padding: 2px 10px;
             border-radius: 12px;
@@ -656,7 +657,7 @@ class UpdateDialog(QDialog):
         self.progress_bar.setTextVisible(False)
         self.progress_bar.setStyleSheet("""
             QProgressBar { background-color: #2a2a2a; border: none; border-radius: 4px; }
-            QProgressBar::chunk { background-color: #4158D0; border-radius: 4px; }
+            QProgressBar::chunk { background-color: palette(highlight); border-radius: 4px; }
         """)
         progress_layout.addWidget(self.progress_bar)
         
@@ -685,13 +686,13 @@ class UpdateDialog(QDialog):
         self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update_btn.setStyleSheet("""
             QPushButton { 
-                background-color: #4158D0; 
+                background-color: palette(highlight); 
                 border: none; 
                 border-radius: 8px; 
-                color: white; 
+                color: palette(highlighted-text); 
                 font-weight: bold;
             } 
-            QPushButton:hover { background-color: #4b6de3; }
+            QPushButton:hover { background-color: palette(link); }
             QPushButton:disabled { background-color: #25252b; color: #555; }
         """)
         
@@ -793,7 +794,7 @@ class TidyDesktopDialog(QDialog):
         # Title row
         hdr_row = QHBoxLayout()
         title = QLabel("Tidy Desktop")
-        title.setStyleSheet("font-size: 17px; font-weight: bold; color: #4158D0;")
+        title.setStyleSheet("font-size: 17px; font-weight: bold; color: palette(highlight);")
         hdr_row.addWidget(title)
         hdr_row.addStretch()
         layout.addLayout(hdr_row)
@@ -846,8 +847,8 @@ class TidyDesktopDialog(QDialog):
         self.tidy_btn = QPushButton("Tidy Now")
         self.tidy_btn.setFixedHeight(36)
         self.tidy_btn.setStyleSheet(
-            "QPushButton { background-color: #4158D0; border: none; border-radius: 6px; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #4b6de3; }"
+            "QPushButton { background-color: palette(highlight); border: none; border-radius: 6px; color: palette(highlighted-text); font-weight: bold; }"
+            "QPushButton:hover { background-color: palette(link); }"
             "QPushButton:disabled { background-color: #25252b; color: #555; }"
         )
         self.tidy_btn.clicked.connect(self._apply)
@@ -865,7 +866,7 @@ class TidyDesktopDialog(QDialog):
             "color: #d4d4d4; padding: 2px 6px; min-width: 240px; }"
             "QComboBox::drop-down { border: none; }"
             "QComboBox QAbstractItemView { background-color: #1e1e24; color: #d4d4d4; "
-            "selection-background-color: #4158D0; }"
+            "selection-background-color: palette(highlight); }"
         )
         user_home = os.path.expanduser("~")
         desktop   = os.path.join(user_home, "Desktop")
@@ -912,7 +913,7 @@ class TidyDesktopDialog(QDialog):
             cat_item = QTreeWidgetItem(self.tree)
             cat_item.setText(0, f"  {category}  ({len(files)} file{'s' if len(files) != 1 else ''})")
             cat_item.setFont(0, QFont("Segoe UI", 9, QFont.Weight.Bold))
-            cat_item.setForeground(0, QColor("#4158D0" if category != "Other" else "#888"))
+            cat_item.setForeground(0, QColor(QApplication.palette().color(QPalette.ColorRole.Highlight).name() if category != "Other" else "#888"))
             cat_item.setFlags(cat_item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
 
             combo = self._make_dest_combo(category)
@@ -1151,7 +1152,7 @@ class GameCompatibilityDialog(QDialog):
         layout.setSpacing(10)
 
         title = QLabel("Game Compatibility Analyzer")
-        title.setStyleSheet("font-size: 17px; font-weight: bold; color: #4158D0;")
+        title.setStyleSheet("font-size: 17px; font-weight: bold; color: palette(highlight);")
         layout.addWidget(title)
 
         desc = QLabel("Type a game name or drop an .exe onto this window to check compatibility against your hardware.")
@@ -1166,7 +1167,7 @@ class GameCompatibilityDialog(QDialog):
         self.game_input.setStyleSheet(
             "QLineEdit { background-color: #1e1e24; border: 1px solid #333; border-radius: 6px; "
             "padding: 4px 8px; color: #d4d4d4; }"
-            "QLineEdit:focus { border: 1px solid #4158D0; }"
+            "QLineEdit:focus { border: 1px solid palette(highlight); }"
         )
         self.game_input.returnPressed.connect(self._analyze)
         # Disable drops on the text field so drag events reach the dialog
@@ -1185,8 +1186,8 @@ class GameCompatibilityDialog(QDialog):
         analyze_btn = QPushButton("Analyze")
         analyze_btn.setFixedHeight(36)
         analyze_btn.setStyleSheet(
-            "QPushButton { background-color: #4158D0; border: none; border-radius: 6px; "
-            "color: white; font-weight: bold; padding: 0 18px; } QPushButton:hover { background-color: #4b6de3; }"
+            "QPushButton { background-color: palette(highlight); border: none; border-radius: 6px; "
+            "color: palette(highlighted-text); font-weight: bold; padding: 0 18px; } QPushButton:hover { background-color: palette(link); }"
         )
         analyze_btn.clicked.connect(self._analyze)
         input_row.addWidget(analyze_btn)
@@ -1223,8 +1224,8 @@ class GameCompatibilityDialog(QDialog):
         self.apply_btn.setFixedHeight(38)
         self.apply_btn.setVisible(False)
         self.apply_btn.setStyleSheet(
-            "QPushButton { background-color: #4158D0; border: none; border-radius: 6px; "
-            "color: white; font-weight: bold; } QPushButton:hover { background-color: #4b6de3; }"
+            "QPushButton { background-color: palette(highlight); border: none; border-radius: 6px; "
+            "color: palette(highlighted-text); font-weight: bold; } QPushButton:hover { background-color: palette(link); }"
         )
         self.apply_btn.clicked.connect(self._apply_gaming_mode)
         layout.addWidget(self.apply_btn)
@@ -1400,7 +1401,7 @@ class GameCompatibilityDialog(QDialog):
             tip = "<p style='color:#888; font-size:11px; margin-top:10px;'>Tip: Apply Gaming Mode settings below to improve in-game performance.</p>"
 
         self.result_area.setHtml(
-            f"<h3 style='color:#4158D0; margin:0 0 6px 0;'>{entry['name']}</h3>"
+            f"<h3 style='color:{QApplication.palette().color(QPalette.ColorRole.Highlight).name()}; margin:0 0 6px 0;'>{entry['name']}</h3>"
             f"<p style='color:{verdict_color}; font-size:14px; margin:0 0 10px 0;'>"
             f"<b>Compatibility Score: {score}/100 &mdash; {verdict_text}</b></p>"
             f"<table style='width:100%; border-collapse:collapse;'>"
