@@ -174,8 +174,8 @@ class HelperTests(unittest.TestCase):
     def test_key_roundtrip(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertIsNone(ai.load_api_key(folder))
-            ai.save_api_key("  sk-ant-abc123456789xyz  ", folder)
-            self.assertEqual(ai.load_api_key(folder), "sk-ant-abc123456789xyz")
+            ai.save_api_key("  sk-ant-fake-test-key  ", folder)
+            self.assertEqual(ai.load_api_key(folder), "sk-ant-fake-test-key")
             self.assertNotIn(b"sk-ant", (Path(folder) / ai.KEY_FILE_NAME).read_bytes())
             ai.clear_api_key(folder)
             self.assertIsNone(ai.load_api_key(folder))

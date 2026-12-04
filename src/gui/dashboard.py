@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QGridLayout, QSizePolicy, QStackedWidget, QLayout, QTextBrowser,
 )
 
+from src.gui.checkup_view import CheckupPanel
 from src.gui.icons import tool_icon
 from src.utils.helpers import get_resource_path
 
@@ -346,7 +347,7 @@ class DashboardPage(QWidget):
         eyebrow = QLabel("YOUR MACHINE. YOUR COMMAND.")
         eyebrow.setObjectName("HeroEyebrow")
         intro.addWidget(eyebrow)
-        self.title_label = QLabel("Run a scan to see how your PC is doing.")
+        self.title_label = QLabel("Checking how your PC is doing…")
         self.title_label.setWordWrap(True)
         self.title_label.setObjectName("HeroTitle")
         intro.addWidget(self.title_label)
@@ -385,6 +386,13 @@ class DashboardPage(QWidget):
         health.addWidget(self.health_details_btn)
         hero_layout.addLayout(health, 2)
         self.layout.addWidget(hero)
+
+        # "Start here": the one-click check-up, full width under the hero.
+        self.attention_card = DashboardCard("Check-up")
+        self.checkup = CheckupPanel()
+        self.attention_card.layout.addWidget(self.checkup)
+        self.attention_rows = self.checkup.extra_rows
+        self.layout.addWidget(self.attention_card)
 
         self.system_card = DashboardCard("Your system / hardware & operating system")
         overview_actions = QHBoxLayout()
@@ -430,12 +438,8 @@ class DashboardPage(QWidget):
         right.setSpacing(16)
         lower.addLayout(left, 6)
         lower.addLayout(right, 5)
-        self.attention_card = DashboardCard("Needs attention")
-        self.attention_rows = QVBoxLayout()
-        self.attention_card.layout.addLayout(self.attention_rows)
         self.actions_card = DashboardCard("Quick actions")
         self.scan_btn = QPushButton("Run security scan")
-        self.scan_btn.setObjectName("PrimaryBtn")
         self.scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.tune_btn = QPushButton("Quick tune-up")
         self.tune_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -450,17 +454,16 @@ class DashboardPage(QWidget):
         self.storage_card.layout.addLayout(self.storage_grid)
         self.alerts_card = DashboardCard("System signals")
         self.activity_card = DashboardCard("Recent activity")
-        left.addWidget(self.attention_card)
         left.addWidget(self.actions_card)
+        left.addWidget(self.activity_card, 1)
         right.addWidget(self.storage_card)
         right.addWidget(self.alerts_card, 1)
         self.layout.addLayout(lower)
-        self.layout.addWidget(self.activity_card)
         self.layout.addStretch()
 
     def set_pulse_headline(self, score):
         if score is None:
-            headline = "Run a scan to see how your PC is doing."
+            headline = "Checking how your PC is doing…"
         elif score >= 80:
             headline = "Your PC is in good shape."
         elif score >= 60:

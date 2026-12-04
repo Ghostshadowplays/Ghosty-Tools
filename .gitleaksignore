@@ -1,0 +1,3 @@
+# Fake API keys used as test fixtures (not real secrets). The values have since been replaced with
+# obviously fake ones; these entries keep full-history scans from re-reporting the old commit.
+cc93f109c5f5d5304276d59bd4250bd63be898f8:tests/test_ai_providers.py:generic-api-key:234

@@ -402,6 +402,7 @@ class ThemeManager:
             QTreeWidget#ProcessList QHeaderView::section {{ color: {colors["card_muted"]}; }}
             QTreeWidget, QListWidget {{
                 background: {surface}; border: 1px solid {border}; border-radius: 8px; color: {colors["card_text"]};
+                alternate-background-color: {self._blend(surface, colors["card_text"], 0.04)};
             }}
             QTreeWidget::item, QListWidget::item {{ padding: 8px; border-bottom: 1px solid {border}; }}
             QTreeWidget::item:selected, QListWidget::item:selected {{

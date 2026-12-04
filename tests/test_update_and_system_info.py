@@ -142,7 +142,15 @@ class WindowsUpdateIntegrationTests(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.temporary.cleanup()
+        # The relaunched fixture can still be exiting (or scanned by antivirus) for a moment after the
+        # test sees its ".started" marker, so Windows briefly refuses to delete it. Retry before giving up.
+        for _ in range(20):
+            try:
+                cls.temporary.cleanup()
+                return
+            except PermissionError:
+                time.sleep(0.25)
+        shutil.rmtree(cls.folder, ignore_errors=True)
 
     def fixture(self):
         folder = Path(tempfile.mkdtemp(prefix="Unicode é & user's apps! ", dir=self.folder))

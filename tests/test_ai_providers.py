@@ -228,10 +228,10 @@ class SelectionTests(unittest.TestCase):
             self.assertIn("Ollama model", problem)
             provider, _ = ai.build_provider({"ai_provider": "ollama", "ai_ollama_model": "qwen3:8b"}, folder)
             self.assertIsInstance(provider, OllamaProvider)
-            ai.save_api_key("gsk_123456789012345", folder, name="compat")
+            ai.save_api_key("fake-compat-key", folder, name="compat")
             provider, _ = ai.build_provider({"ai_provider": "openai_compat", "ai_compat_url": "https://x/v1",
                                              "ai_compat_model": "m"}, folder)
-            self.assertEqual(provider.api_key, "gsk_123456789012345")
+            self.assertEqual(provider.api_key, "fake-compat-key")
 
     def test_clipboard_prompt_includes_issue(self):
         text = ai.clipboard_prompt("Firewall is off")

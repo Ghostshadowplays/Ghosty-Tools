@@ -779,6 +779,12 @@ class GhostyTool(QMainWindow):
         self.dashboard.scan_btn.clicked.connect(self.run_security_scan)
         self.dashboard.tune_btn.clicked.connect(self.run_system_maintenance)
         self.dashboard.health_details_btn.clicked.connect(self.show_health_score_details)
+        self.dashboard.checkup.run_requested.connect(self.run_checkup)
+        self.dashboard.checkup.action_requested.connect(self._on_checkup_action)
+        from src.core import checkup
+        self._checkup = checkup.load()
+        if self._checkup:
+            self.dashboard.checkup.show_results(self._checkup["items"], checkup.when_text(self._checkup["time"]))
         self.dashboard.system_refresh_btn.clicked.connect(self.update_specs)
         self.dashboard.system_copy_btn.clicked.connect(
             lambda: QApplication.clipboard().setText(self.dashboard.system_details.toPlainText())
@@ -840,32 +846,85 @@ class GhostyTool(QMainWindow):
             self.alerts_widget_layout.addWidget(lbl)
         self._refresh_dashboard_attention()
 
+    # ── One-click check-up ───────────────────────────────────────────────
+    def run_checkup(self):
+        from src.gui.checkup_view import CheckupWorker
+        if getattr(self, "_checkup_worker", None) is not None and self._checkup_worker.isRunning():
+            return
+        info = self._latest_update_info
+        app_update = bool(info.get("available")) if isinstance(info, dict) else None
+        self.dashboard.checkup.show_running()
+        self.log_signal.emit("Check-up started (read-only — nothing will be changed).", "info")
+        self._checkup_worker = CheckupWorker(is_admin(), app_update)
+        self._checkup_worker.progress.connect(self.dashboard.checkup.show_running)
+        self._checkup_worker.done.connect(self._on_checkup_done)
+        self._checkup_worker.start()
+
+    def _on_checkup_done(self, facts):
+        from datetime import datetime
+        from src.core import checkup
+        items = checkup.evaluate(facts)
+        now = datetime.now()
+        checkup.save(items, now)
+        self._checkup = {"time": now.isoformat(timespec="minutes"), "items": items}
+        self.dashboard.checkup.show_results(items, checkup.when_text(self._checkup["time"]))
+        if facts.get("security_report"):
+            # Fill the Security page with the same scan, so "Show me" lands on the full results.
+            self._on_security_scan_finished(facts["security_report"], quiet=True)
+        level, sentence = checkup.headline(items)
+        self.log_signal.emit(f"Check-up finished: {sentence}", "success" if level == "green" else "warning")
+        self.log_activity(f"Check-up: {sentence}")
+        self._refresh_dashboard_attention()
+
+    def _on_checkup_action(self, action):
+        actions = {
+            "security": lambda: self.switch_page(2),
+            "cleanup": lambda: self.switch_page(8),
+            "maintenance": self.run_system_maintenance,
+            "quick_cleanup": self.run_disk_cleanup,
+            "processes": lambda: self.switch_page(4),
+            "updates": lambda: (self.switch_page(1), self.check_system_updates()),
+            "hardware": lambda: self.switch_page(10),
+            "app_update": lambda: self.check_for_updates(manual=True),
+        }
+        if action in actions:
+            actions[action]()
+
+    def _refresh_checkup_security(self):
+        """A later Security-page scan replaces the check-up's security line, so the two never disagree."""
+        from src.core import checkup
+        if not getattr(self, "_checkup", None):
+            return
+        findings = [dict(f, urgency=self._finding_urgency(f)) for f in self._session_last_security_findings]
+        fresh = checkup._security_item(findings)
+        items = [fresh if item["key"] == "security" else item for item in self._checkup["items"]]
+        items.sort(key=lambda item: checkup.LEVELS.index(item["level"]))
+        self._checkup["items"] = items
+        from datetime import datetime
+        checkup.save(items, datetime.fromisoformat(self._checkup["time"]))
+        self.dashboard.checkup.show_results(items, checkup.when_text(self._checkup["time"]))
+
+    @staticmethod
+    def _finding_urgency(data):
+        from src.core.security_findings import Finding
+        return Finding(**data).urgency
+
     def _refresh_dashboard_attention(self):
         layout = self.dashboard.attention_rows
         while layout.count():
-            layout.takeAt(0).widget().deleteLater()
+            widget = layout.takeAt(0).widget()
+            if widget:
+                widget.hide()
+                widget.setParent(None)
         rows = []
-        disk = getattr(self, "_dashboard_system_usage", None)
-        if disk and disk.percent > 90:
-            rows.append(("Low disk space", f"{100 - int(disk.percent)}% free · {disk.free // (1024**3)} GB left",
-                         "Clean up" if sys.platform == "win32" else "Review maintenance", self.run_disk_cleanup))
-        findings = getattr(self, "_session_last_security_findings", [])
-        issues = sum(item.get("status") == "issue" and item.get("severity") != "Informational" for item in findings)
-        last_scan = next((entry for entry in self._activity_log
-                          if entry["text"].startswith("Security scan:")), None)
-        if issues:
-            detail = ""
-            if last_scan:
-                checks = last_scan["text"].partition(", ")[2]
-                detail = " · ".join(filter(None, (checks, last_scan["time"])))
-            rows.append((f"{issues} security findings from the last scan", detail,
-                         "Review", lambda: self.switch_page(2)))
         results_window = getattr(self, "_last_maintenance_results", None)
         summary = (results_window.summary or {}) if results_window is not None else {}
         if summary.get("outcome") in {"Partially completed", "Completed with warnings"}:
             rows.append(("Last maintenance run needs review", summary["outcome"],
                          "See results", results_window.show_full_screen))
-        self.dashboard.set_attention_summary(len(rows), last_scan)
+        checked = getattr(self, "_checkup", None)
+        problems = sum(item["level"] in ("red", "amber") for item in checked["items"]) if checked else 0
+        self.dashboard.set_attention_summary(problems + len(rows), None)
         for title, detail, action, callback in rows:
             row = QFrame()
             row.setObjectName("AttentionRow")
@@ -888,10 +947,6 @@ class GhostyTool(QMainWindow):
             button.clicked.connect(callback)
             line.addWidget(button)
             layout.addWidget(row)
-        if not rows:
-            label = QLabel("No issues to review")
-            label.setObjectName("MutedText")
-            layout.addWidget(label)
 
     def _get_live_alerts(self):
         """Generate live system alert tuples of (text, color)."""
@@ -923,28 +978,13 @@ class GhostyTool(QMainWindow):
         except Exception:
             pass
 
-        # Pending reboot — use specific Windows Update / CBS keys instead of
-        # PendingFileRenameOperations which is almost always non-empty and unreliable.
+        # Pending reboot — Windows Update / CBS keys (PendingFileRenameOperations is almost always set).
         try:
-            reboot_pending = False
-            if sys.platform == 'win32' and winreg:
-                _wu_keys = [
-                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",
-                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",
-                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\PackagesPending",
-                ]
-                for _k in _wu_keys:
-                    try:
-                        _h = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _k)
-                        winreg.CloseKey(_h)
-                        reboot_pending = True
-                        break
-                    except OSError:
-                        pass
-            elif sys.platform != 'win32':
-                reboot_pending = os.path.exists('/var/run/reboot-required')
-
-            if reboot_pending:
+            from src.core.checkup import reboot_pending as read_reboot_pending
+            reboot_pending = read_reboot_pending()
+            if reboot_pending is None:
+                pass
+            elif reboot_pending:
                 alerts.append(("Reboot required — restart to apply updates", "warning"))
             else:
                 alerts.append(("No pending reboots", "good"))
@@ -1441,7 +1481,7 @@ class GhostyTool(QMainWindow):
             self._account_management = AccountManagement(self)
         self._account_management.open_account(sid if isinstance(sid, str) else None)
 
-    def _on_security_scan_finished(self, issues):
+    def _on_security_scan_finished(self, issues, quiet=False):
         self.security_scan_btn.setEnabled(True)
         self.security_scan_btn.setText("Run Security Scan")
         if not issues:
@@ -1464,9 +1504,12 @@ class GhostyTool(QMainWindow):
         found = sum(counts["vulnerabilities"].values())
         self.log_signal.emit(f"Security scan completed: {found} finding(s), {counts['passed']} passed, "
                              f"{counts['unavailable']} unavailable. Double-click an item for details.", "success")
+        if quiet:  # part of the check-up, which reports for itself
+            return
         self.notify_tray("Security Scan Complete",
                          f"{counts['total_checks']} items checked ({highs} high/critical).")
         self.log_activity(f"Security scan: {found} findings, {counts['passed']} checks passed")
+        self._refresh_checkup_security()
         self._refresh_dashboard_attention()
 
     def _on_security_item_action(self, item):
@@ -2151,7 +2194,133 @@ class GhostyTool(QMainWindow):
         btn_layout.addWidget(uninstall_btn)
         btn_layout.addWidget(update_all_btn)
         layout.addLayout(btn_layout)
+
+        moving = DashboardCard("Moving to a new PC?")
+        moving_row = QHBoxLayout()
+        moving_row.setSpacing(10)
+        moving_text = QLabel("Save the apps you use to a small file, then open it with Ghosty Tools on your new "
+                             "PC to install them all in one go." if sys.platform == "win32" else
+                             "Save the catalogue apps installed here to a file, then install them all on another "
+                             "computer with Ghosty Tools.")
+        moving_text.setObjectName("MutedText")
+        moving_text.setWordWrap(True)
+        moving_row.addWidget(moving_text, 1)
+        self.save_apps_btn = QPushButton("Save my apps…")
+        self.save_apps_btn.clicked.connect(self.save_app_list)
+        load_apps_btn = QPushButton("Install apps from a file…")
+        load_apps_btn.clicked.connect(self.install_app_list)
+        moving_row.addWidget(self.save_apps_btn)
+        moving_row.addWidget(load_apps_btn)
+        moving.layout.addLayout(moving_row)
+        layout.addWidget(moving)
         self.content_stack.addWidget(page)
+
+    # ── App lists (move your apps to a new PC) ──────────────────────────
+    def _catalogue_maps(self):
+        tools = self.tools_installer.tools.values()
+        names = {tool.winget_id.casefold(): tool.name for tool in tools if tool.winget_id}
+        return names, {tool.id: tool.winget_id for tool in tools}
+
+    def save_app_list(self):
+        from src.core import app_lists
+        if sys.platform != "win32":
+            apps = []
+            iterator = QTreeWidgetItemIterator(self.tools_tree)
+            while iterator.value():
+                item = iterator.value()
+                tool = self.tools_installer.tools.get(item.data(0, Qt.ItemDataRole.UserRole))
+                if tool is not None and item.text(1) == "Installed":
+                    apps.append({"id": tool.id, "name": tool.name, "source": "catalog"})
+                iterator += 1
+            if not apps:
+                QMessageBox.information(self, "Save my apps", "Ghosty hasn't found any catalogue apps installed yet. "
+                                        "Click \"Refresh Status\" first, then try again.")
+                return
+            self._review_and_save_apps(apps, "")
+            return
+        if getattr(self, "_app_inventory_worker", None) is not None and self._app_inventory_worker.isRunning():
+            return
+        from src.gui.app_lists_view import InventoryWorker
+        self.save_apps_btn.setEnabled(False)
+        self.save_apps_btn.setText("Reading your apps…")
+        self.log_signal.emit("Reading the apps installed on this PC (this takes up to a minute)…", "info")
+        self._app_inventory_worker = InventoryWorker()
+        self._app_inventory_worker.done.connect(self._on_apps_read_for_save)
+        self._app_inventory_worker.start()
+
+    def _on_apps_read_for_save(self, ids, error):
+        from src.core import app_lists
+        self.save_apps_btn.setEnabled(True)
+        self.save_apps_btn.setText("Save my apps…")
+        if ids is None:
+            QMessageBox.warning(self, "Save my apps", "Ghosty couldn't read your installed apps from WinGet.\n\n"
+                                f"{error}\n\nMake sure \"App Installer\" is up to date in the Microsoft Store.")
+            return
+        apps, skipped = app_lists.build_list(ids, self._catalogue_maps()[0])
+        note = (f"Left out {skipped} support package{'s' if skipped != 1 else ''} (like Visual C++ and .NET) that "
+                "apps install for themselves.") if skipped else ""
+        self._review_and_save_apps(apps, note)
+
+    def _review_and_save_apps(self, apps, note):
+        from datetime import date
+        from PyQt6.QtWidgets import QFileDialog
+        from src.core import app_lists
+        from src.gui.app_lists_view import AppListDialog
+        dialog = AppListDialog(apps, "save", self, note)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = dialog.selected()
+        default = os.path.join(os.path.expanduser("~"), "Documents", f"My apps {date.today().isoformat()}.json")
+        path, _ = QFileDialog.getSaveFileName(self, "Save your app list", default, "App list (*.json)")
+        if not path:
+            return
+        try:
+            app_lists.save(path, chosen)
+        except OSError as error:
+            QMessageBox.warning(self, "Save my apps", f"Couldn't save the list:\n{error}")
+            return
+        self.log_activity(f"Saved an app list with {len(chosen)} apps")
+        QMessageBox.information(self, "Save my apps",
+                                f"Saved {len(chosen)} apps to:\n{path}\n\nOn your new PC, open Ghosty Tools, go to "
+                                "Apps and click \"Install apps from a file…\".")
+
+    def install_app_list(self):
+        from PyQt6.QtWidgets import QFileDialog
+        from src.core import app_lists
+        from src.gui.app_lists_view import AppListDialog, InventoryWorker
+        path, _ = QFileDialog.getOpenFileName(self, "Open an app list", os.path.expanduser("~"),
+                                              "App list (*.json);;All files (*)")
+        if not path:
+            return
+        try:
+            apps = app_lists.load(path)
+        except app_lists.AppListError as error:
+            QMessageBox.warning(self, "Install apps", str(error))
+            return
+        apps = app_lists.resolve(apps, self._catalogue_maps()[1], sys.platform == "win32")
+        dialog = AppListDialog(apps, "install", self)
+        worker = None
+        if sys.platform == "win32":
+            dialog.status.setText("Checking which apps are already on this PC…")
+            worker = InventoryWorker()
+            worker.done.connect(lambda ids, error: dialog.mark_installed(set(ids) if ids is not None else None, error))
+            worker.start()
+            self._app_list_check_worker = worker  # keep it alive while the dialog is open
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        if worker is not None:
+            try:
+                worker.done.disconnect()  # the dialog is closed; a late answer must not touch it
+            except TypeError:
+                pass
+        if not accepted:
+            return
+        chosen = dialog.selected()
+        if sys.platform == "win32":
+            self._run_package_change("install", [app["install_id"] for app in chosen], [])
+        else:
+            tools = [self.tools_installer.tools[app["install_id"]] for app in chosen]
+            self._run_package_change("install", [tool.winget_id for tool in tools], tools)
+        self.log_activity(f"Installing {len(chosen)} apps from an app list")
 
     def setup_cleanup_page(self):
         page = QWidget()
@@ -2481,7 +2650,9 @@ class GhostyTool(QMainWindow):
         if not identifiers:
             QMessageBox.information(self, "Selection Required", "Please select applications first.")
             return
+        self._run_package_change(action, identifiers, selected_tools)
 
+    def _run_package_change(self, action, identifiers, selected_tools):
         def change():
             if sys.platform != "win32":
                 from src.core.app_manager import AppManager
@@ -5314,20 +5485,8 @@ rm -- "$0"
                 self.refresh_system_alerts()
             disk = getattr(self, "_dashboard_system_usage", None)
             disk_percent = disk.percent if disk else None
-            reboot_pending = None
-            if sys.platform == 'win32' and winreg:
-                reboot_pending = False
-                try:
-                    k = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager")
-                    try:
-                        reboot_pending = bool(winreg.QueryValueEx(k, "PendingFileRenameOperations")[0])
-                    except OSError:
-                        reboot_pending = False
-                    winreg.CloseKey(k)
-                except Exception:
-                    reboot_pending = None
-            elif sys.platform != 'win32':
-                reboot_pending = os.path.exists('/var/run/reboot-required')
+            from src.core.checkup import reboot_pending as read_reboot_pending
+            reboot_pending = read_reboot_pending()
             app_update = bool(self._latest_update_info and self._latest_update_info.get("available"))
             findings = getattr(self, "_session_last_security_findings", None)
             result = self._health_scorer.calculate(cpu=cpu, ram=ram, disk_percent=disk_percent,
