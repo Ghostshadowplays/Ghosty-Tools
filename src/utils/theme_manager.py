@@ -377,7 +377,7 @@ class ThemeManager:
             }}
             QPushButton#ThemeTile {{
                 background: {surface}; border: 1px solid {border}; border-radius: {radius}px;
-                padding: 0; text-align: left; min-height: 58px;
+                padding: 0; text-align: left; min-height: 70px;
             }}
             QPushButton#ThemeTile:hover {{ border-color: {accent}; }}
             QPushButton#ThemeTile:checked {{ border: 2px solid {accent}; background: {hover}; }}
