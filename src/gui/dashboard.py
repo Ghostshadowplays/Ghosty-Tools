@@ -39,7 +39,7 @@ class NavButton(QPushButton):
         self.search_text = f"{title} {subtitle}".casefold()
         self.setObjectName("NavButton")
         self.setCheckable(True)
-        self.setFixedHeight(39)
+        self.setFixedHeight(34)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(subtitle or title)
         self.setAccessibleName(title)
@@ -154,7 +154,7 @@ class RingGauge(QWidget):
         self.color = QColor(color)
         self.track = QColor("#2a3138")
         self.text_color = QColor("#e9edf4")
-        self.setFixedSize(92, 92)
+        self.setFixedSize(74, 74)
         self.setAccessibleName(f"{caption} gauge")
 
     @property
@@ -173,27 +173,27 @@ class RingGauge(QWidget):
     def paintEvent(self, event: QPaintEvent | None = None) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(7, 7, -7, -7)
+        rect = QRectF(self.rect()).adjusted(6, 6, -6, -6)
         start, span = 225 * 16, -270 * 16
-        pen = QPen(self.track, 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        pen = QPen(self.track, 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         painter.drawArc(rect, start, span)
         if self._value:
             glow = QColor(self.color)
             glow.setAlpha(55)
-            painter.setPen(QPen(glow, 12, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(QPen(glow, 10, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             painter.drawArc(rect, start, int(span * self._value / 100))
-            painter.setPen(QPen(self.color, 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(QPen(self.color, 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             painter.drawArc(rect, start, int(span * self._value / 100))
         painter.setPen(self.text_color)
-        painter.setFont(QFont(self.font().family(), 17, QFont.Weight.DemiBold))
+        painter.setFont(QFont(self.font().family(), 13, QFont.Weight.DemiBold))
         text = "—" if self._value is None else f"{self._value:.0f}%"
-        painter.drawText(QRectF(0, 22, self.width(), 34), Qt.AlignmentFlag.AlignCenter, text)
+        painter.drawText(QRectF(0, 18, self.width(), 28), Qt.AlignmentFlag.AlignCenter, text)
         muted = QColor(self.text_color)
         muted.setAlpha(140)
         painter.setPen(muted)
         painter.setFont(QFont(self.font().family(), 8))
-        painter.drawText(QRectF(0, 54, self.width(), 16), Qt.AlignmentFlag.AlignCenter, self.caption)
+        painter.drawText(QRectF(0, 43, self.width(), 14), Qt.AlignmentFlag.AlignCenter, self.caption)
 
 
 class Sparkline(QWidget):
@@ -257,7 +257,7 @@ class DualGraph(QWidget):
         self.first = deque(maxlen=40)
         self.second = deque(maxlen=40)
         self.colors = [QColor(first), QColor(second)]
-        self.setMinimumHeight(70)
+        self.setMinimumHeight(48)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def add_sample(self, first, second):
@@ -338,8 +338,8 @@ class DashboardCard(QFrame):
         super().__init__(parent)
         self.setObjectName("DashboardCard")
         self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(20, 18, 20, 18)
-        self.layout.setSpacing(12)
+        self.layout.setContentsMargins(16, 13, 16, 13)
+        self.layout.setSpacing(8)
         self.layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         if title:
             self.title_label = QLabel(title.upper())
@@ -375,8 +375,8 @@ class MonitorCard(DashboardCard):
     def __init__(self, title, color="#78e6c4", parent=None):
         super().__init__("", parent)
         self.setObjectName("MonitorCard")
-        self.layout.setContentsMargins(18, 16, 18, 14)
-        self.layout.setSpacing(6)
+        self.layout.setContentsMargins(14, 12, 14, 10)
+        self.layout.setSpacing(4)
         self.setMinimumWidth(200)
         top = QHBoxLayout()
         top.setSpacing(10)
@@ -398,7 +398,7 @@ class MonitorCard(DashboardCard):
         self.layout.addLayout(top)
         self.layout.setAlignment(Qt.AlignmentFlag(0))
         self.sparkline = Sparkline(color)
-        self.sparkline.setMinimumHeight(34)
+        self.sparkline.setMinimumHeight(26)
         self.sparkline.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.layout.addWidget(self.sparkline, 1)
         util_row = QHBoxLayout()
@@ -452,8 +452,8 @@ class NetworkCard(DashboardCard):
     def __init__(self, parent=None):
         super().__init__("", parent)
         self.setObjectName("MonitorCard")
-        self.layout.setContentsMargins(18, 16, 18, 14)
-        self.layout.setSpacing(6)
+        self.layout.setContentsMargins(14, 12, 14, 10)
+        self.layout.setSpacing(4)
         self.setMinimumWidth(200)
         top = QHBoxLayout()
         title_col = QVBoxLayout()
@@ -508,8 +508,8 @@ class DashboardPage(QWidget):
         super().__init__(parent)
         self.layout = QVBoxLayout(self)
         self.layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
-        self.layout.setContentsMargins(24, 22, 24, 24)
-        self.layout.setSpacing(14)
+        self.layout.setContentsMargins(18, 14, 18, 18)
+        self.layout.setSpacing(10)
         self._show_mascot = True
 
         hero = QFrame()
@@ -517,8 +517,8 @@ class DashboardPage(QWidget):
         self.hero = hero
         hero.setMinimumWidth(200)
         hero_layout = QVBoxLayout(hero)
-        hero_layout.setContentsMargins(24, 20, 24, 20)
-        hero_layout.setSpacing(8)
+        hero_layout.setContentsMargins(18, 14, 18, 14)
+        hero_layout.setSpacing(5)
         top = QHBoxLayout()
         intro = QVBoxLayout()
         intro.setSpacing(6)
@@ -532,7 +532,6 @@ class DashboardPage(QWidget):
         intro.addWidget(self.welcome_label)
         self.title_label = QLabel("Your machine.\nYour command.")
         self.title_label.setObjectName("HeroTitle")
-        self.title_label.setStyleSheet("font-size: 26px;")
         intro.addWidget(self.title_label)
         self.os_label = QLabel("Reading your system…")
         self.os_label.setObjectName("MutedText")
@@ -541,12 +540,12 @@ class DashboardPage(QWidget):
         top.addLayout(intro, 1)
         self.mascot_label = QLabel()
         self.mascot_label.setAccessibleName("Ghosty mascot")
-        self.mascot_label.setFixedSize(120, 110)
+        self.mascot_label.setFixedSize(96, 88)
         self.mascot_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         mascot = QPixmap(get_resource_path("images/ghostmascot.png"))
         if not mascot.isNull():
             self.mascot_label.setPixmap(mascot.scaled(
-                120, 110, Qt.AspectRatioMode.KeepAspectRatio,
+                96, 88, Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             ))
         self.mascot_label.hide()
@@ -615,7 +614,7 @@ class DashboardPage(QWidget):
         self.system_card.layout.addLayout(overview_actions)
         self.system_details = QTextBrowser()
         self.system_details.setAccessibleName("Full system overview")
-        self.system_details.setMinimumHeight(260)
+        self.system_details.setMinimumHeight(220)
         self.system_details.setOpenExternalLinks(False)
         self.system_details.hide()
         self.system_details_toggle.toggled.connect(self.system_details.setVisible)
@@ -635,8 +634,8 @@ class DashboardPage(QWidget):
         self.layout.addLayout(telemetry_heading)
 
         self.grid = QGridLayout()
-        self.grid.setHorizontalSpacing(14)
-        self.grid.setVerticalSpacing(14)
+        self.grid.setHorizontalSpacing(10)
+        self.grid.setVerticalSpacing(10)
         self.layout.addLayout(self.grid)
         self.layout.addStretch()
         self._columns = 0
@@ -676,7 +675,8 @@ class DashboardPage(QWidget):
 
     def apply_theme(self, colors, style):
         """Recolour graphs and gauges so they follow the active theme and design style."""
-        track = QColor(colors["surface"]).lighter(150).name()
+        surface, text = QColor(colors["surface"]), QColor(colors["text"])
+        track = QColor(*(round(a * 0.85 + b * 0.15) for a, b in zip(surface.getRgb()[:3], text.getRgb()[:3]))).name()
         self.cpu_card.set_color(colors["primary"], track, colors["text"])
         self.mem_card.set_color(colors["secondary"], track, colors["text"])
         self.gpu_card.set_color(colors.get("tertiary", "#c5adf3"), track, colors["text"])
@@ -689,8 +689,8 @@ class DashboardPage(QWidget):
 
     def _update_mascot(self):
         pixmap = self.mascot_label.pixmap()
-        hero_width = self.hero.width() if self._columns == 2 else (self.width() - 76) / 3
-        self.mascot_label.setVisible(self._show_mascot and self.width() >= 860 and hero_width >= 390
+        hero_width = self.hero.width() if self._columns == 2 else (self.width() - 56) / 3
+        self.mascot_label.setVisible(self._show_mascot and self.width() >= 860 and hero_width >= 300
                                      and pixmap is not None and not pixmap.isNull())
 
     def resizeEvent(self, event: QResizeEvent | None = None) -> None:
@@ -741,8 +741,8 @@ class GuideBanner(QFrame):
         super().__init__(parent)
         self.setObjectName("GuideBanner")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(24, 10, 18, 10)
-        layout.setSpacing(14)
+        layout.setContentsMargins(20, 6, 14, 6)
+        layout.setSpacing(10)
         self.icon_label = QLabel("?")
         self.icon_label.setObjectName("GuideTitle")
         self.icon_label.setFixedWidth(14)

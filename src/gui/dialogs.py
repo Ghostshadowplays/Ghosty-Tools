@@ -235,14 +235,19 @@ class HostsEditorDialog(QDialog):
 class AppearanceDialog(QFrame):
     theme_changed = pyqtSignal()
 
-    def __init__(self, theme_manager, parent=None):
+    def __init__(self, theme_manager, parent=None, embedded=False):
         super().__init__(parent)
         self.tm = theme_manager
+        self.embedded = embedded
         self.preset_buttons = {}
         self._color_previews = {}
-        self.setFixedSize(420, 610)
-        self.setObjectName("AppearanceOverlay")
-        self.hide()
+        if embedded:
+            # Lives inside Settings > Appearance instead of floating over the window.
+            self.setObjectName("AppearanceEmbedded")
+        else:
+            self.setFixedSize(420, 610)
+            self.setObjectName("AppearanceOverlay")
+            self.hide()
         
         # Apply initial styling
         self.init_ui()
@@ -255,7 +260,8 @@ class AppearanceDialog(QFrame):
 
     def update_style(self):
         colors = self.tm.get_theme_colors()
-        self.setStyleSheet(self.tm.get_stylesheet())
+        if not self.embedded:
+            self.setStyleSheet(self.tm.get_stylesheet())
         for key, preview in self._color_previews.items():
             preview.setStyleSheet(
                 f"background: {colors[key]}; border-radius: 6px; border: 1px solid {colors['text']};"
@@ -264,7 +270,7 @@ class AppearanceDialog(QFrame):
 
     def init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 15, 20, 20)
+        layout.setContentsMargins(0, 0, 0, 0) if self.embedded else layout.setContentsMargins(20, 15, 20, 20)
         layout.setSpacing(10)
 
         # Header with Close Button
@@ -282,20 +288,29 @@ class AppearanceDialog(QFrame):
         self.close_btn.setAccessibleName("Close appearance settings")
         self.close_btn.clicked.connect(self.hide)
         header_layout.addWidget(self.close_btn)
-        layout.addLayout(header_layout)
+        if self.embedded:
+            header.hide()
+            self.close_btn.hide()
+        else:
+            layout.addLayout(header_layout)
 
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll_area.setAccessibleName("Appearance options")
-        layout.addWidget(self.scroll_area)
         content = QWidget()
-        self.scroll_area.setWidget(content)
+        if self.embedded:
+            self.scroll_area.hide()
+            layout.addWidget(content)
+        else:
+            layout.addWidget(self.scroll_area)
+            self.scroll_area.setWidget(content)
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 8, 0)
         layout.setSpacing(10)
 
-        sub_header = QLabel("Personalize your workspace")
+        sub_header = QLabel("Colours only: these keep the current theme's shapes and fonts."
+                            if self.embedded else "Personalize your workspace")
         sub_header.setObjectName("MutedText")
         layout.addWidget(sub_header)
 
@@ -338,7 +353,8 @@ class AppearanceDialog(QFrame):
         for i, name in enumerate(presets):
             btn = self.create_preset_button(name)
             self.preset_buttons[name] = btn
-            presets_grid.addWidget(btn, i // 2, i % 2)
+            columns = 4 if self.embedded else 2
+            presets_grid.addWidget(btn, i // columns, i % columns)
         
         layout.addLayout(presets_grid)
 
@@ -443,8 +459,9 @@ class AppearanceDialog(QFrame):
         self.theme_changed.emit()
         self.update_style()
         self.update_preset_buttons()
-        self.scroll_area.widget().layout().activate()
-        self.scroll_area.ensureWidgetVisible(self._custom_section)
+        if not self.embedded:
+            self.scroll_area.widget().layout().activate()
+            self.scroll_area.ensureWidgetVisible(self._custom_section)
 
     def _pick_custom_color(self, key, title):
         """Apply one colour without replacing the rest of the custom palette."""
@@ -479,7 +496,7 @@ class AppearanceDialog(QFrame):
     def create_preset_button(self, name):
         colors = ThemeManager.DEFAULT_THEMES[name]
         btn = QPushButton()
-        btn.setFixedHeight(55)
+        btn.setFixedHeight(42 if self.embedded else 55)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         
         # Initial styling (will be updated by update_preset_buttons)

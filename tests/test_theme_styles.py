@@ -132,23 +132,39 @@ class ThemeStyleWindowTests(unittest.TestCase):
         self.assertFalse(window.guide_switch.isChecked())
         self.assertFalse(window._s_guide_mode.isChecked())
         self.assertFalse(window._app_settings["guide_mode"])
-        window.help_btn.click()
+        window.guide_switch.click()
         self.assertFalse(window.guide_banner.isHidden())
         self.assertTrue(window._s_guide_mode.isChecked())
         window.switch_page(0)
 
-    def test_style_switch_from_sidebar_and_settings(self):
+    def test_every_theme_is_one_click_in_settings_appearance(self):
         window = self.window
-        window.set_design_style("Professional")
-        self.assertEqual(window.style_combo.currentData(), "Professional")
-        self.assertTrue(window._style_choices["Professional"].property("selected"))
-        self.assertFalse(window._style_choices["Hacker"].property("selected"))
-        window.style_combo.setCurrentIndex(list(ThemeManager.STYLES).index("Hacker"))
-        self.assertEqual(window.theme_manager.style, "Hacker")
-        self.assertEqual(window.theme_manager.current_theme, "Ghosty Hacker")
-        self.assertIn("Consolas", window.styleSheet())
-        window.set_design_style("Ghosty")
+        self.assertGreaterEqual(len(ThemeManager.STYLES), 8)
+        self.assertEqual(set(window._style_choices), set(ThemeManager.STYLES))
+        for name, tile in window._style_choices.items():
+            tile.click()
+            self.assertEqual(window.theme_manager.style, name)
+            self.assertEqual(window.theme_manager.current_theme, ThemeManager.STYLES[name]["palette"])
+            self.assertTrue(tile.isChecked())
+            self.assertEqual(sum(other.isChecked() for other in window._style_choices.values()), 1)
+            self.assertFalse(window.grab().isNull())
+        window._style_choices["Ghosty"].click()
         self.assertEqual(window.theme_manager.current_theme, "Ghost Mint")
+
+    def test_theming_has_one_home(self):
+        window = self.window
+        self.assertFalse(hasattr(window, "style_combo"))
+        self.assertIs(window.appearance_dialog.parentWidget(), window.appearance_card)
+        window.appearance_btn.click()
+        self.assertEqual(window.content_stack.currentIndex(), 17)
+        self.assertFalse(window.appearance_dialog.isVisible())
+        window.colour_options_btn.setChecked(True)
+        self.assertTrue(window.appearance_dialog.isVisible())
+        window.appearance_dialog.apply_preset("Neon Rose")
+        self.assertEqual(window.theme_manager.current_theme, "Neon Rose")
+        window.colour_options_btn.setChecked(False)
+        window._style_choices["Ghosty"].click()
+        window.switch_page(0)
 
     def test_live_usage_updates_cards_header_and_network(self):
         window = self.window

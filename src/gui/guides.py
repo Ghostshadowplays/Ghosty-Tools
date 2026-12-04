@@ -90,8 +90,9 @@ PAGE_GUIDES = {
     ),
     "Settings": (
         "Make Ghosty yours",
-        "Pick a <b>Theme style</b>: Ghosty (balanced), Professional (clean, business-friendly) or Hacker (fun, techy). "
-        "Colours can be fine-tuned under Appearance in the sidebar. Guide mode turns these tips on or off.",
+        "<b>Appearance</b> holds every theme option: click a theme tile to switch the whole app. "
+        "<b>Fine-tune colours</b> opens colour presets, brightness and custom colours. "
+        "The sidebar's <b>Themes &amp; appearance</b> button brings you straight here.",
     ),
     "Gaming": (
         "Gaming mode and compatibility",

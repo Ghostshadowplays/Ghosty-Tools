@@ -9,31 +9,65 @@ class ThemeManager:
     DEFAULT_STYLE = "Ghosty"
     STYLES = {
         "Ghosty": {
-            "label": "Ghosty (balanced)",
-            "description": "The signature Ghosty control room: rounded cards, soft glow and the mascot. "
-                           "A balanced mix for everyday use.",
+            "label": "Ghosty",
+            "description": "Signature look: soft glow, rounded cards, mascot.",
             "palette": "Ghost Mint",
-            "font": "'Segoe UI'", "radius": 14, "button_radius": 9, "mono_titles": False,
+            "font": "'Segoe UI'", "radius": 12, "button_radius": 8, "mono_titles": False,
             "gradient": 0.06, "accent_border": 0.0, "mascot": True,
         },
         "Professional": {
             "label": "Professional",
-            "description": "Calm, business-friendly and flat. Neutral colours, crisp edges, no flair. "
-                           "Ghosty branding stays in the sidebar.",
+            "description": "Calm, flat and business-friendly. No flair.",
             "palette": "Ghosty Professional",
-            "font": "'Segoe UI'", "radius": 8, "button_radius": 6, "mono_titles": False,
+            "font": "'Segoe UI'", "radius": 6, "button_radius": 5, "mono_titles": False,
+            "gradient": 0.0, "accent_border": 0.0, "mascot": False,
+        },
+        "Professional Light": {
+            "label": "Professional Light",
+            "description": "Bright office look for daytime and presentations.",
+            "palette": "Clean Light",
+            "font": "'Segoe UI'", "radius": 6, "button_radius": 5, "mono_titles": False,
             "gradient": 0.0, "accent_border": 0.0, "mascot": False,
         },
         "Hacker": {
             "label": "Hacker",
-            "description": "Terminal-inspired: monospace type, neon readouts and glowing panel edges. "
-                           "Same tools, more fun.",
+            "description": "Terminal green, monospace type, glowing edges.",
             "palette": "Ghosty Hacker",
             "font": "'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace",
-            "radius": 4, "button_radius": 3, "mono_titles": True,
+            "radius": 3, "button_radius": 3, "mono_titles": True,
             "gradient": 0.10, "accent_border": 0.35, "mascot": True,
         },
+        "Amber Terminal": {
+            "label": "Amber Terminal",
+            "description": "Retro amber monitor with monospace readouts.",
+            "palette": "Ghosty Amber",
+            "font": "'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace",
+            "radius": 2, "button_radius": 2, "mono_titles": True,
+            "gradient": 0.08, "accent_border": 0.30, "mascot": True,
+        },
+        "Midnight Violet": {
+            "label": "Midnight Violet",
+            "description": "Deep purple to match the Ghosty mascot.",
+            "palette": "Ghosty Violet",
+            "font": "'Segoe UI'", "radius": 12, "button_radius": 8, "mono_titles": False,
+            "gradient": 0.08, "accent_border": 0.15, "mascot": True,
+        },
+        "Synthwave": {
+            "label": "Synthwave",
+            "description": "Neon pink and cyan with a retro glow.",
+            "palette": "Ghosty Synthwave",
+            "font": "'Segoe UI'", "radius": 10, "button_radius": 8, "mono_titles": False,
+            "gradient": 0.12, "accent_border": 0.30, "mascot": True,
+        },
+        "Ocean": {
+            "label": "Ocean",
+            "description": "Cool blues, easy on the eyes for long sessions.",
+            "palette": "Deep Ocean",
+            "font": "'Segoe UI'", "radius": 10, "button_radius": 7, "mono_titles": False,
+            "gradient": 0.05, "accent_border": 0.0, "mascot": True,
+        },
     }
+
     DEFAULT_THEMES = {
         "Ghost Mint": {
             "primary": "#78e6c4",
@@ -106,6 +140,30 @@ class ThemeManager:
             "surface": "#0b1210",
             "text": "#d6ffe6",
             "accent": "#6dffaa"
+        },
+        "Ghosty Amber": {
+            "primary": "#ffb000",
+            "secondary": "#ff6a3d",
+            "background": "#0a0703",
+            "surface": "#141007",
+            "text": "#ffe6b3",
+            "accent": "#ffc23d"
+        },
+        "Ghosty Violet": {
+            "primary": "#b26bff",
+            "secondary": "#78e6c4",
+            "background": "#0d0b14",
+            "surface": "#17131f",
+            "text": "#ece6f7",
+            "accent": "#c48bff"
+        },
+        "Ghosty Synthwave": {
+            "primary": "#ff4fd8",
+            "secondary": "#4fd8ff",
+            "background": "#120a1c",
+            "surface": "#1d1029",
+            "text": "#f6e8ff",
+            "accent": "#ff7ae2"
         },
         "Clean Light": {
             "primary": "#4158D0",
@@ -278,14 +336,14 @@ class ThemeManager:
             QLabel#SectionTitle {{
                 color: {section_color}; font-size: 10px; font-weight: 600; letter-spacing: 1.5px; {title_transform}
             }}
-            QLabel#NavSection {{ padding: 18px 12px 5px 12px; }}
+            QLabel#NavSection {{ padding: 12px 12px 4px 12px; }}
             QLabel#MutedText {{ color: {muted}; font-size: 11px; }}
-            QLabel#PageTitle {{ font-size: 26px; font-weight: 600; }}
+            QLabel#PageTitle {{ font-size: 21px; font-weight: 600; }}
             QLabel#Breadcrumb {{ color: {muted}; font-size: 11px; letter-spacing: 1px; }}
             QLabel#WorkspaceTitle {{ font-size: 14px; font-weight: 600; }}
             QLabel#HeroEyebrow {{ color: {accent}; font-size: 10px; font-weight: 600; letter-spacing: 2px; }}
-            QLabel#HeroTitle {{ font-size: 32px; font-weight: 600; }}
-            QLabel#MetricValue {{ font-size: 32px; font-weight: 600; }}
+            QLabel#HeroTitle {{ font-size: 21px; font-weight: 600; }}
+            QLabel#MetricValue {{ font-size: 26px; font-weight: 600; }}
             QFrame#DashboardHero {{
                 background: {card_fill}; border: 1px solid {card_border};
                 border-top: 2px solid {accent}; border-radius: {radius}px;
@@ -294,7 +352,7 @@ class ThemeManager:
                 background: {card_fill}; border: 1px solid {card_border}; border-radius: {radius}px;
             }}
             QFrame#DashboardCard:hover, QFrame#MonitorCard:hover {{ border-color: {blend(card_border, accent, 0.45)}; }}
-            QLabel#CardTitle {{ font-size: 15px; font-weight: 600; }}
+            QLabel#CardTitle {{ font-size: 14px; font-weight: 600; }}
             QLabel#StatusText {{ font-size: 11px; font-weight: 600; }}
             QLabel#ReadoutChip {{
                 background: {blend(background, surface, 0.6)}; border: 1px solid {border};
@@ -310,13 +368,16 @@ class ThemeManager:
                 background: {blend(sidebar, accent, 0.08)}; border: 1px solid {blend(colors['sidebar_border'], accent, 0.35)};
                 border-radius: {radius}px;
             }}
-            QFrame#StyleChoice {{
+            QPushButton#ThemeTile {{
                 background: {surface}; border: 1px solid {border}; border-radius: {radius}px;
+                padding: 0; text-align: left; min-height: 64px; max-height: 64px;
             }}
-            QFrame#StyleChoice[selected="true"] {{ border: 2px solid {accent}; background: {hover}; }}
+            QPushButton#ThemeTile:hover {{ border-color: {accent}; }}
+            QPushButton#ThemeTile:checked {{ border: 2px solid {accent}; background: {hover}; }}
+            QFrame#AppearanceEmbedded {{ background: transparent; border: none; }}
             QPushButton {{
                 background: {surface}; border: 1px solid {border}; border-radius: {button_radius}px;
-                padding: 8px 14px; color: {text}; min-height: 16px;
+                padding: 6px 12px; color: {text}; min-height: 14px;
             }}
             QPushButton:hover {{ background: {hover}; border-color: {accent}; }}
             QPushButton:pressed {{ background: {border}; }}
@@ -326,12 +387,17 @@ class ThemeManager:
                 background: {accent}; color: {primary_ink}; border-color: {accent}; font-weight: 600;
             }}
             QPushButton#PrimaryBtn:hover {{ background: {colors['accent']}; }}
+            QPushButton#DangerBtn {{
+                background: #e5484d; color: #ffffff; border-color: #e5484d; font-weight: 600;
+            }}
+            QPushButton#DangerBtn:hover {{ background: #f2656a; border-color: #f2656a; }}
+            QPushButton#DangerBtn:disabled {{ background: {hover}; color: {muted}; border-color: {border}; }}
             QPushButton#AppearanceMode:checked {{
                 background: {hover}; border: 2px solid {accent}; color: {text};
             }}
             QPushButton#NavButton {{
                 background: transparent; border: 1px solid transparent;
-                border-radius: 7px; padding: 0; min-height: 37px; max-height: 37px;
+                border-radius: 7px; padding: 0; min-height: 32px; max-height: 32px;
             }}
             QPushButton#NavButton:hover {{ background: {hover}; }}
             QPushButton#NavButton:checked {{ background: {hover}; border-left: 3px solid {accent}; }}
@@ -342,12 +408,12 @@ class ThemeManager:
             QPushButton#NavButton:checked QLabel#NavChevron {{ color: {accent}; }}
             QLineEdit#ToolSearch {{
                 background: {surface}; border: 1px solid {border}; border-radius: 7px;
-                padding: 9px 10px; font-size: 11px;
+                padding: 7px 10px; font-size: 11px;
             }}
             QLineEdit#ToolSearch:focus {{ border-color: {accent}; }}
             QGroupBox {{
                 background: {card_fill}; border: 1px solid {card_border}; border-radius: {radius}px;
-                margin-top: 18px; padding: 12px;
+                margin-top: 14px; padding: 10px;
             }}
             QGroupBox::title {{
                 subcontrol-origin: margin; left: 14px; padding: 0 5px;
@@ -367,22 +433,22 @@ class ThemeManager:
             QScrollArea, QScrollArea > QWidget > QWidget {{ border: none; background: transparent; }}
             QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {{
                 background: {background}; border: 1px solid {border}; border-radius: 6px;
-                padding: 7px; color: {text}; selection-background-color: {accent};
+                padding: 5px; color: {text}; selection-background-color: {accent};
             }}
             QComboBox QAbstractItemView {{ background: {surface}; color: {text}; selection-background-color: {hover}; }}
             QTreeWidget, QListWidget {{
                 background: {surface}; border: 1px solid {card_border}; border-radius: {radius}px; color: {text};
             }}
-            QTreeWidget::item, QListWidget::item {{ padding: 8px; border-bottom: 1px solid {border}; }}
+            QTreeWidget::item, QListWidget::item {{ padding: 5px; border-bottom: 1px solid {border}; }}
             QTreeWidget::item:selected, QListWidget::item:selected {{
                 background: {hover}; color: {text};
             }}
             QHeaderView::section {{
-                background: {surface}; color: {muted}; padding: 8px;
+                background: {surface}; color: {muted}; padding: 6px;
                 border: none; border-bottom: 1px solid {border}; font-weight: 600;
             }}
             QTabWidget::pane {{ background: {surface}; border: 1px solid {card_border}; border-radius: {radius}px; }}
-            QTabBar::tab {{ background: transparent; color: {muted}; padding: 11px 16px; border-bottom: 2px solid transparent; }}
+            QTabBar::tab {{ background: transparent; color: {muted}; padding: 8px 14px; border-bottom: 2px solid transparent; }}
             QTabBar::tab:selected {{ color: {text}; border-bottom: 2px solid {accent}; }}
             QProgressBar {{ background: {hover}; border: none; border-radius: 3px; text-align: center; }}
             QProgressBar::chunk {{ background: {accent}; border-radius: 3px; }}
