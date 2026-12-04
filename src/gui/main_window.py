@@ -318,6 +318,7 @@ class GhostyTool(QMainWindow):
             self.backdrop.set_backdrop(neon or glass, colors["primary"], colors["secondary"],
                                        colors["background"], soft=glass and not neon)
         self.setWindowOpacity(self.theme_manager.window_opacity / 100.0)
+        self._apply_title_bar()
         self._sync_glass_controls()
         track = QColor(colors["surface"]).lighter(170).name()
         for switch in (getattr(self, "_s_guide_mode", None),):
@@ -336,6 +337,26 @@ class GhostyTool(QMainWindow):
             self.appearance_dialog.update_preset_buttons()
         if hasattr(self, "alerts_widget_layout"):
             self.refresh_system_alerts()
+
+    def _apply_title_bar(self):
+        """Match the native Windows title bar to the colour theme; glass uses the acrylic material."""
+        if sys.platform != "win32" or not self.isVisible():
+            return []
+        from src.utils.win_titlebar import apply_title_bar
+        colors = self.theme_manager.get_theme_colors()
+        dark = QColor(colors["background"]).lightness() < 150
+        try:
+            return apply_title_bar(int(self.winId()), dark, colors["background"], colors["text"],
+                                   colors["primary"], glass=self.theme_manager.glass)
+        except Exception as error:
+            logger.debug(f"Title bar theming skipped: {error}")
+            return []
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not getattr(self, "_title_bar_themed", False):
+            self._title_bar_themed = True
+            self._apply_title_bar()
 
     @staticmethod
     def _apply_accent_palette(colors):
