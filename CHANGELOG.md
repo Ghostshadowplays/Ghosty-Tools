@@ -2,6 +2,16 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.21
+
+### Changes
+
+- Improve cross-platform workflows and build validation (ae3bfcb)
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.20...v8.0.21
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.21)
+
 ## v8.0.20
 
 ### Changes
