@@ -116,6 +116,16 @@ class WorkspaceStack(QStackedWidget):
         page = self.currentWidget()
         return QSize(0, page.minimumSizeHint().height()) if page else super().minimumSizeHint()
 
+    def heightForWidth(self, width):
+        # Pages with wrapping text make the scroll area ask for height-for-width, and QStackedLayout answers
+        # with the tallest page of all — so every page was as tall as the Recovery Centre. Answer for the
+        # page on screen instead.
+        page = self.currentWidget()
+        if page is None:
+            return super().heightForWidth(width)
+        height = page.heightForWidth(width) if page.hasHeightForWidth() else -1
+        return height if height > 0 else page.sizeHint().height()
+
 
 class NavButton(QPushButton):
     def __init__(self, title, subtitle="", icon_text="", count=None, parent=None):
@@ -268,6 +278,40 @@ class Sparkline(QWidget):
         painter.fillPath(fill, wash)
         painter.setPen(QPen(self.color, 1.7))
         painter.drawPath(line)
+
+
+def show_when_filled(widget, hint: "QLabel | None" = None):
+    """Hide a results list or text box while it's empty (and show ``hint`` instead) — no big empty boxes."""
+    from PyQt6 import sip
+    if hasattr(widget, "count"):
+        has_content = lambda: widget.count() > 0  # noqa: E731
+        model = widget.model()
+        model.rowsInserted.connect(lambda *_: update())
+        model.rowsRemoved.connect(lambda *_: update())
+        # clear() only emits modelReset — and so does the list's destructor, when touching the widget would
+        # crash. So look again a moment later, once we can tell whether the widget still exists.
+        model.modelReset.connect(lambda *_: QTimer.singleShot(0, update))
+    else:
+        has_content = lambda: bool(widget.toPlainText().strip())  # noqa: E731
+        widget.textChanged.connect(lambda: update())
+
+    def update():
+        if sip.isdeleted(widget) or (hint is not None and sip.isdeleted(hint)):
+            return
+        filled = has_content()
+        widget.setVisible(filled)
+        if hint is not None:
+            hint.setVisible(not filled)
+
+    update()
+    return hint
+
+
+def hint_label(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setObjectName("MutedText")
+    label.setWordWrap(True)
+    return label
 
 
 class PageHeader(QWidget):

@@ -79,7 +79,7 @@ class WorkspaceTests(unittest.TestCase):
         result = self.window._last_health_result
         self.assertIn("Security", result["excluded"])
         self.assertIn("weight", self.window.dashboard.health_circle.toolTip())
-        with patch("src.gui.main_window.QMessageBox.exec"):
+        with patch("PyQt6.QtWidgets.QMessageBox.exec"):
             self.window.show_health_score_details()
         self.window.run_system_maintenance()
         maintenance = self.window.maintenance_window
@@ -122,7 +122,7 @@ class WorkspaceTests(unittest.TestCase):
         old_status = getattr(self.window, "_session_deep_clean_done", False)
         self.addCleanup(setattr, self.window, "_session_deep_clean_done", old_status)
         self.window._session_deep_clean_done = False
-        with (patch("src.gui.main_window.sys.platform", "win32"),
+        with (patch("sys.platform", "win32"),
               patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
               patch.object(QMessageBox, "warning") as warning,
               patch("src.core.cleanup_engine.CleanupEngine.quick_cleanup",
@@ -144,7 +144,7 @@ class WorkspaceTests(unittest.TestCase):
         report = {"freed": 300 * 1048576, "deleted": 40, "skipped": 3, "admin": False,
                   "areas": [{"name": "Your temporary files", "freed": 300 * 1048576, "deleted": 40, "skipped": 3}],
                   "needs_admin": ["Windows temporary files"]}
-        with (patch("src.gui.main_window.sys.platform", "win32"),
+        with (patch("sys.platform", "win32"),
               patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
               patch.object(QMessageBox, "information") as information,
               patch("src.core.cleanup_engine.CleanupEngine.quick_cleanup", return_value=report),
@@ -166,7 +166,7 @@ class WorkspaceTests(unittest.TestCase):
         worker = Mock()
         worker.isRunning.return_value = True
         with (patch.dict(window.__dict__, {"network_worker": None, "_network_info_generation": 0}),
-              patch("src.gui.main_window.NetworkWorker", return_value=worker) as factory):
+              patch("src.gui.pages.network.NetworkWorker", return_value=worker) as factory):
             window.switch_page(3)
             self.assertFalse(window.network_info_details.isVisible())
             self.assertEqual(window.show_network_info_btn.text(), "Show network info")
@@ -206,7 +206,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_network_refresh_does_not_replace_a_running_worker(self):
         running = Mock()
         running.isRunning.return_value = True
-        with patch.dict(self.window.__dict__, {"network_worker": running}), patch("src.gui.main_window.NetworkWorker") as factory:
+        with patch.dict(self.window.__dict__, {"network_worker": running}), patch("src.gui.pages.network.NetworkWorker") as factory:
             self.window.refresh_network_info()
             factory.assert_not_called()
 
@@ -216,7 +216,7 @@ class WorkspaceTests(unittest.TestCase):
         original = self.window.network_worker
         generation = getattr(self.window, "_network_info_generation", 0)
         with (patch.dict(self.window.__dict__, {"network_worker": original, "_network_info_generation": generation}),
-              patch("src.gui.main_window.NetworkWorker", side_effect=[first, second])):
+              patch("src.gui.pages.network.NetworkWorker", side_effect=[first, second])):
             self.window.refresh_network_info()
             first_result = first.finished.connect.call_args.args[0]
             self.window.refresh_network_info()
@@ -525,8 +525,8 @@ class WorkspaceTests(unittest.TestCase):
                 patch.object(manager, "current_version", version),
                 patch.object(manager, "version_file", str(Path(directory) / "version_info.json")),
                 patch("src.core.release_notes.get_resource_path", return_value=str(notes)),
-                patch("src.gui.main_window.ReleaseInfoWorker") as remote_notes,
-                patch("src.gui.main_window.QDialog.exec", return_value=0) as popup,
+                patch("src.gui.pages.about.ReleaseInfoWorker") as remote_notes,
+                patch("PyQt6.QtWidgets.QDialog.exec", return_value=0) as popup,
             ):
                 self.window.check_for_whats_new()
                 self.window.check_for_whats_new()
@@ -561,9 +561,9 @@ class WorkspaceTests(unittest.TestCase):
         checkbox.blockSignals(blocked)
         changes = QSignalSpy(checkbox.stateChanged)
         with (
-            patch("src.gui.main_window.winreg.OpenKey", return_value=object()),
-            patch("src.gui.main_window.winreg.CloseKey"),
-            patch("src.gui.main_window.winreg.QueryValueEx", return_value=("fixture.exe", 1)),
+            patch("src.gui.pages.settings.winreg.OpenKey", return_value=object()),
+            patch("src.gui.pages.settings.winreg.CloseKey"),
+            patch("src.gui.pages.settings.winreg.QueryValueEx", return_value=("fixture.exe", 1)),
         ):
             self.window._refresh_win_startup_status()
         self.assertTrue(checkbox.isChecked())

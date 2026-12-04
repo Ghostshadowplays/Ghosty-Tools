@@ -128,6 +128,31 @@ class AnalysisTests(unittest.TestCase):
         self.assertIn("stutter", keys)
         self.assertEqual(report["level"], "red")
 
+    def test_loading_and_quitting_are_not_stutter(self):
+        # A RuneScape-like session: steady 60 FPS with a loading hitch at 20 s and the window closing at the end.
+        smooth = steady(60, 60 * 20) + [150.0] * 20 + steady(60, 60 * 150) + [120.0] * 15
+        stats = gs.frame_stats(smooth)
+        self.assertGreater(stats["low1"], 50)
+        report = gs.analyse(samples(gpu=20, gpu_temp=84), stats, dict(HW, laptop=False), 200)
+        self.assertEqual([f["key"] for f in report["findings"]], ["thermal", "capped"])
+        self.assertEqual(sum("Cap" in tip or "capping" in tip.lower() for tip in report["tips"]), 1)
+        self.assertIn("already held at 60 FPS", report["tips"][0])
+        self.assertFalse(any("laptop" in tip for tip in report["tips"]))
+        self.assertFalse(any("raise Textures" in tip for tip in report["tips"]))  # no extra heat when hot
+
+    def test_stutter_while_playing_is_still_found(self):
+        hitchy = []
+        for _ in range(180):  # three minutes, with a 120 ms hitch every second
+            hitchy += steady(60, 58) + [120.0]
+        stats = gs.frame_stats(hitchy)
+        self.assertLess(stats["low1"], 20)
+        report = gs.analyse(samples(gpu=60), stats, HW, 144)
+        self.assertIn("stutter", [f["key"] for f in report["findings"]])
+
+    def test_laptop_keeps_its_cooling_tip(self):
+        report = gs.analyse(samples(gpu=70, gpu_temp=90), gs.frame_stats(steady(90)), dict(HW, laptop=True), 144)
+        self.assertTrue(any("laptop" in tip for tip in report["tips"]))
+
     def test_balanced_and_unknown(self):
         self.assertEqual(gs.analyse(samples(gpu=70), gs.frame_stats(steady(97)), HW, 144)["verdict"]["key"],
                          "balanced")
@@ -235,3 +260,44 @@ class DownloadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PS7_PATH = os.pathsep.join([r"C:\Users\me\Documents\PowerShell\Modules", r"C:\Program Files\PowerShell\Modules",
+                            r"c:\program files\powershell\7\Modules", r"C:\Program Files\WindowsPowerShell\Modules",
+                            r"C:\WINDOWS\system32\WindowsPowerShell\v1.0\Modules",
+                            r"C:\Program Files\WindowsApps\Microsoft.PowerShell_7.5.4.0_x64__8wekyb3d8bbwe\Modules"])
+
+
+@unittest.skipUnless(os.name == "nt", "PowerShell module paths are Windows-only")
+class PowerShell7LaunchTests(unittest.TestCase):
+    """Ghosty started from a PowerShell 7 terminal must still be able to run Windows PowerShell commands."""
+
+    def test_ps7_folders_removed_whatever_the_name_case(self):
+        from src.utils.helpers import clean_powershell_environment
+        for name in ("PSModulePath", "PSMODULEPATH"):
+            env = {name: PS7_PATH}
+            removed = clean_powershell_environment(env)
+            self.assertEqual(len(removed), 4)  # includes the Microsoft Store build of PowerShell 7
+            left = [p.casefold() for p in env[name].split(os.pathsep)]
+            self.assertFalse([p for p in left if "\\powershell\\" in p or "microsoft.powershell_" in p], left)
+            self.assertIn(r"c:\windows\system32\windowspowershell\v1.0\modules",
+                          [os.path.expandvars(p).casefold() for p in left])
+
+    def test_normal_windows_powershell_path_untouched(self):
+        from src.utils.helpers import clean_powershell_environment
+        env = {"PSModulePath": r"C:\Program Files\WindowsPowerShell\Modules"}
+        self.assertEqual(clean_powershell_environment(env), [])
+        self.assertEqual(env, {"PSModulePath": r"C:\Program Files\WindowsPowerShell\Modules"})
+        self.assertEqual(clean_powershell_environment({}), [])
+
+    def test_signature_check_runs_without_ps7_folders(self):
+        seen = {}
+
+        def fake_run(args, **kwargs):
+            seen.update(kwargs["env"])
+            return type("R", (), {"stdout": "ok", "stderr": ""})()
+
+        with patch.dict(os.environ, {"PSModulePath": PS7_PATH}), patch.object(gs.subprocess, "run", fake_run):
+            self.assertTrue(gs._signed_by_intel(Path("C:/it's here/PresentMon.exe")))
+        path = next(value for key, value in seen.items() if key.casefold() == "psmodulepath")
+        self.assertNotIn(r"Program Files\PowerShell\Modules", path)

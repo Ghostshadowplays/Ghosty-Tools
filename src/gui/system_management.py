@@ -40,6 +40,9 @@ class ServicesPanel(QWidget):
         self.information.setObjectName("LogText")
         self.information.setMaximumHeight(160)
         layout.addWidget(self.information)
+        from src.gui.dashboard import show_when_filled
+        show_when_filled(self.services)      # no big empty boxes before the first refresh
+        show_when_filled(self.information)
         self.startup = QComboBox()
         for label, action in (("Automatic", "automatic"), ("Automatic (Delayed Start)", "delayed"),
                               ("Manual", "manual"), ("Disabled", "disabled")):

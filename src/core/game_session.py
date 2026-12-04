@@ -20,8 +20,11 @@ import time
 from array import array
 from datetime import datetime
 from pathlib import Path
+import logging
 
 from src.utils.helpers import get_config_dir
+
+logger = logging.getLogger(__name__)
 
 MIN_SESSION_SECONDS = 60          # shorter runs (menus, crashes, launchers) aren't reported
 SAMPLE_SECONDS = 2
@@ -67,16 +70,24 @@ def presentmon_path() -> str | None:
 def _signed_by_intel(path: Path) -> bool:
     if sys.platform != "win32":
         return True
-    script = (f"$s = Get-AuthenticodeSignature -LiteralPath '{str(path)}'; "
+    from src.utils.helpers import clean_powershell_environment
+    quoted = str(path).replace("'", "''")  # PowerShell single-quoted string
+    script = (f"$s = Get-AuthenticodeSignature -LiteralPath '{quoted}'; "
               "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -like 'CN=Intel Corporation*') "
-              "{ 'ok' } else { 'bad' }")
+              "{ 'ok' } else { 'bad: ' + $s.Status + ' ' + $s.SignerCertificate.Subject }")
+    env = dict(os.environ)
+    clean_powershell_environment(env)  # a PowerShell 7 module path stops 5.1 loading Get-AuthenticodeSignature
     try:
         result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                                capture_output=True, text=True, timeout=30,
+                                capture_output=True, text=True, timeout=60, env=env,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return result.stdout.strip() == "ok"
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.warning("PresentMon signature check couldn't run: %s", error)
         return False
+    if result.stdout.strip() == "ok":
+        return True
+    logger.warning("PresentMon signature check failed: %s %s", result.stdout.strip()[:200], result.stderr.strip()[:300])
+    return False
 
 
 def download_presentmon(on_progress=lambda done, total: None, *, http=None) -> str:
@@ -370,8 +381,13 @@ def hardware_snapshot() -> dict:
     except Exception:
         cpu = None
     name, vram = primary_gpu()
+    try:
+        laptop = psutil.sensors_battery() is not None
+    except Exception:
+        laptop = None  # unknown
     return {"gpu": name, "vram_gb": vram, "cpu": cpu, "cores": psutil.cpu_count(logical=False),
-            "threads": psutil.cpu_count(), "ram_gb": round(psutil.virtual_memory().total / 2 ** 30)}
+            "threads": psutil.cpu_count(), "ram_gb": round(psutil.virtual_memory().total / 2 ** 30),
+            "laptop": laptop}
 
 
 # ── Analysis ───────────────────────────────────────────────────────────────
@@ -381,11 +397,34 @@ def _median(values):
     return statistics.median(values) if values else None
 
 
+WARMUP_MS = 30_000    # loading into the game, compiling shaders
+SHUTDOWN_MS = 5_000   # quitting: menus, saving, the window closing
+
+
+def _trim_load_and_quit(times: list[float]) -> list[float]:
+    """Drop the first 30 s and last 5 s of frames when the session is long enough.
+
+    Loading screens and quitting make a few very slow frames that aren't what playing feels like; left in,
+    they drag the '1% low' down and report stutter in a game that ran smoothly."""
+    if sum(times) < WARMUP_MS + SHUTDOWN_MS + 60_000:
+        return times  # under ~1.5 min: keep everything rather than judge from too little
+    start, elapsed = 0, 0.0
+    while elapsed < WARMUP_MS:
+        elapsed += times[start]
+        start += 1
+    end, elapsed = len(times), 0.0
+    while elapsed < SHUTDOWN_MS:
+        end -= 1
+        elapsed += times[end]
+    return times[start:end]
+
+
 def frame_stats(frame_times: list[float]) -> dict | None:
-    """Average FPS and '1% low' (the frame rate of the slowest 1% of frames)."""
+    """Average FPS and '1% low' (the frame rate of the slowest 1% of frames), leaving out loading and quitting."""
     times = [value for value in frame_times if value > 0]
     if len(times) < 100:
         return None
+    times = _trim_load_and_quit(times)
     average = 1000.0 / (sum(times) / len(times))
     worst = sorted(times, reverse=True)[:max(1, len(times) // 100)]  # the slowest 1% of frames
     return {"avg": round(average, 1), "low1": round(1000.0 / (sum(worst) / len(worst)), 1), "frames": len(times)}
@@ -450,13 +489,25 @@ def analyse(samples: list[dict], frames: dict | None, hardware: dict, refresh_hz
         findings.append({"key": key, "title": title, "detail": detail})
         advice_for[key] = advice
 
+    fps = frames["avg"] if frames else None
+    cap = _cap_near(fps, refresh_hz, profile.get("fps_cap")) if fps else None
     hot = temp_peak is not None and temp_peak >= (83 if "nvidia" in (hardware.get("gpu") or "").lower() else 88)
     if hot:
+        cooling = []
+        if cap:
+            lower = max(30, int(cap * 0.75) // 5 * 5)
+            if lower < cap:
+                cooling.append(f"The game is already held at {cap:g} FPS. Capping it lower (about {lower} FPS) "
+                               "would cut the heat further, at the cost of some smoothness.")
+        else:
+            cooling.append("Cap the frame rate in the game's settings — fewer frames means less heat and "
+                           "steadier play.")
+        cooling.append("Clean dust from the PC's fans and filters and make sure air can flow in and out.")
+        if hardware.get("laptop") is not False:  # unknown (older reports) still gets it
+            cooling.append("On a laptop, play on a hard surface or a cooling pad, plugged in.")
         add("thermal", "Your graphics card is running hot",
             f"It reached {temp_peak:.0f} °C. Graphics cards slow themselves down to cool off, which costs frames.",
-            ["Cap the frame rate in the game's settings — fewer frames means less heat and steadier play.",
-             "Clean dust from the PC's fans and filters and make sure air can flow in and out.",
-             "On a laptop, play on a hard surface or a cooling pad, plugged in."])
+            cooling)
     if vram_total and vram_peak >= vram_total * 0.94:
         add("vram", "Video memory is full",
             f"The game used {vram_peak:.1f} of {vram_total:g} GB. When video memory runs out, the game has to "
@@ -471,8 +522,6 @@ def analyse(samples: list[dict], frames: dict | None, hardware: dict, refresh_hz
             ["Close web browsers and other apps before playing, or turn on Gaming Mode in Ghosty.",
              f"If this happens often, more RAM would help (this PC has {hardware.get('ram_gb', '?')} GB)."])
 
-    fps = frames["avg"] if frames else None
-    cap = _cap_near(fps, refresh_hz, profile.get("fps_cap")) if fps else None
     vram_full = any(finding["key"] == "vram" for finding in findings)
     if gpu is not None and gpu >= 90:
         advice = [f"Turn on {upscaler}, or set Render/Resolution Scale to about 85%. This is the biggest single win.",
@@ -497,14 +546,17 @@ def analyse(samples: list[dict], frames: dict | None, hardware: dict, refresh_hz
     elif cap and gpu is not None and gpu < 85:
         add("capped", f"The frame rate is held at {cap:g} FPS",
             f"The game sat at its frame-rate cap (V-Sync or a limit) with the graphics card only {gpu:.0f}% busy.",
+            ["Keep the cap: the graphics card is already running hot, so extra detail would only add heat."]
+            if hot else
             ["You have spare performance: raise Textures, Shadows or Resolution until the frame rate starts to "
              "drop below the cap — or keep it as is for a cooler, quieter PC."])
 
     if frames and frames["low1"] < frames["avg"] * 0.5 and frames["avg"] >= 30:
         add("stutter", "Frame pacing is uneven (stutter)",
             f"The slowest 1% of frames ran at {frames['low1']:.0f} FPS against an average of {frames['avg']:.0f}.",
-            ["Cap the frame rate a little below your usual average (for example "
-             f"{max(30, int(frames['avg'] * 0.85) // 5 * 5)} FPS) — a steady frame rate feels smoother.",
+            ([] if cap or hot else  # a cap is already in place, or the heat advice already covers capping
+             ["Cap the frame rate a little below your usual average (for example "
+              f"{max(30, int(frames['avg'] * 0.85) // 5 * 5)} FPS) — a steady frame rate feels smoother."]) + [
              "Let the game finish compiling shaders on the first launch after an update before judging.",
              "Keep the game on an SSD rather than a hard drive if you can."])
     if fps is not None and fps < 30:

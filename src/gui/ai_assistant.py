@@ -289,7 +289,7 @@ class AIAssistantDialog(QDialog):
 
     def _stream_text(self, text: str):
         if not self._mid_reply:
-            self._append_html("<br><b>Claude ›</b>")
+            self._append_html(f"<br><b>{html.escape(self._reply_name)} ›</b>")
             self._mid_reply = True
         self.transcript.moveCursor(QTextCursor.MoveOperation.End)
         self.transcript.insertPlainText(text)
@@ -303,6 +303,8 @@ class AIAssistantDialog(QDialog):
         self._settings_note_shown = False
         provider, problem = build_provider(getattr(self.main_window, "_app_settings", {}) or {})
         self.session = AssistantSession(provider) if provider else None
+        # Label replies with the AI actually in use: a local Ollama model is not Claude.
+        self._reply_name = "Claude" if provider and "claude" in provider.label.casefold() else "AI"
         self._restore_point_made = False
         self.transcript.clear()
         if provider is None:
@@ -341,7 +343,7 @@ class AIAssistantDialog(QDialog):
             self._line("ghosty ›", "Your AI settings changed. Click “New conversation” to switch to the new AI.",
                        "#7fa7ff")
 
-    def ask_about(self, title: str, context: str):
+    def ask_about(self, title: str, context: str, question: str | None = None):
         """Attach an issue (from an 'Ask AI' button) to the next message and suggest a question."""
         if self.worker and self.worker.isRunning():
             self._line("ghosty ›", "Wait for the current reply to finish, then try again.", "#e0a040")
@@ -352,7 +354,7 @@ class AIAssistantDialog(QDialog):
         if self.session is not None:
             self.session.attach_context(context)
         self._line("ghosty ›", f"Attached issue: {title}\n{context}", "#7fa7ff")
-        self.input.setText("Can you explain this issue in plain English and help me fix it?")
+        self.input.setText(question or "Can you explain this issue in plain English and help me fix it?")
         self.input.setFocus()
         self.input.selectAll()
 

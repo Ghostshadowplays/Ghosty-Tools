@@ -6,6 +6,64 @@ import logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
+def clean_powershell_environment(environ=None) -> list[str]:
+    """Drop PowerShell 7 module folders from PSModulePath (returns what was removed).
+
+    Ghosty runs Windows PowerShell 5.1 (``powershell.exe``). When Ghosty itself was started from PowerShell 7
+    (a PyCharm/VS Code/T3 terminal, for example) it inherits PowerShell 7's module folders, and 5.1 then fails
+    to load its own built-in modules: Get-AuthenticodeSignature, Get-CimInstance and Get-PhysicalDisk all stop
+    working. Removing those folders lets 5.1 find its own modules again; nothing else is affected.
+    """
+    environ = os.environ if environ is None else environ
+    # Windows variable names ignore case, and dict(os.environ) upper-cases them (PSMODULEPATH).
+    key = next((name for name in environ if name.casefold() == "psmodulepath"), None)
+    if sys.platform != "win32" or not key or not environ[key]:
+        return []
+    entries = [entry for entry in environ[key].split(os.pathsep) if entry]
+
+    def norm(entry):
+        return os.path.expandvars(entry).replace("/", "\\").rstrip("\\").casefold()
+
+    # Rebuild the value a fresh Windows PowerShell gets when opened from the Start menu: the user's
+    # Documents\WindowsPowerShell\Modules plus the machine and user PSModulePath from the registry. Matching
+    # PowerShell 7 folders by name missed some installs (Store/preview builds), so build the known-good list.
+    wanted = []
+    try:
+        import winreg
+        documents = os.path.join(os.path.expanduser("~"), "Documents")
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+                documents = os.path.expandvars(winreg.QueryValueEx(k, "Personal")[0])
+        except OSError:
+            pass
+        wanted.append(os.path.join(documents, "WindowsPowerShell", "Modules"))
+        for hive, sub in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                          (winreg.HKEY_CURRENT_USER, "Environment")):
+            try:
+                with winreg.OpenKey(hive, sub) as k:
+                    wanted += [os.path.expandvars(p) for p in winreg.QueryValueEx(k, "PSModulePath")[0].split(";") if p]
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    system_modules = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell",
+                                  "v1.0", "Modules")
+    if not any(norm(p) == norm(system_modules) for p in wanted):
+        wanted.append(system_modules)
+
+    # Keep any of the current entries that are also in the known-good list or are clearly Windows PowerShell's.
+    seen, new = set(), []
+    for entry in wanted + [e for e in entries if r"\windowspowershell" in norm(e)]:
+        if norm(entry) not in seen:
+            seen.add(norm(entry))
+            new.append(entry)
+    removed = [entry for entry in entries if norm(entry) not in seen]
+    if removed:
+        environ[key] = os.pathsep.join(new)
+    return removed
+
+
 def get_resource_path(relative_path):
     """Return absolute path to resource, works for dev and PyInstaller."""
     if hasattr(sys, "_MEIPASS"):

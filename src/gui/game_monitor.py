@@ -340,7 +340,9 @@ class GameReportDialog(QDialog):
 
     def _ask_ai(self):
         from src.core.game_session import report_context
-        self.main_window.open_ai_assistant(f"{self.report.get('game')} performance", report_context(self.report))
+        game = self.report.get('game') or 'this game'
+        self.main_window.open_ai_assistant(f"{game} performance", report_context(self.report),
+                                           f"Which settings should I change in {game}'s menus, and to what?")
 
 
 class GamePerformanceCard(DashboardCard):

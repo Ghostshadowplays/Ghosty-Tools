@@ -6,6 +6,11 @@ if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--ghosty-re
     from src.core.recovery.watchdog import main as recovery_watchdog_main
     raise SystemExit(recovery_watchdog_main(sys.argv[2]))
 
+from src.utils.helpers import clean_powershell_environment
+
+# Before anything starts PowerShell: undo PowerShell 7's module path if Ghosty was launched from a pwsh terminal.
+_PS7_MODULE_PATHS_REMOVED = clean_powershell_environment()
+
 import logging
 import traceback
 from datetime import datetime
@@ -112,6 +117,9 @@ def main():
     log_file = setup_logging()
     logger = logging.getLogger(__name__)
     logger.info(f"Starting Ghosty Tools {VERSION} on {sys.platform}")
+    if _PS7_MODULE_PATHS_REMOVED:
+        logger.info("Started from PowerShell 7; removed its module folders so Windows PowerShell works: %s",
+                    "; ".join(_PS7_MODULE_PATHS_REMOVED))
     
     # Install global exception handler
     sys.excepthook = global_exception_handler

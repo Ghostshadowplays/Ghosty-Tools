@@ -11,8 +11,8 @@ from src.gui.main_window import GhostyTool
 class DesktopPlatformRoutingTests(unittest.TestCase):
     def test_macos_checks_updates_with_softwareupdate(self):
         window = Mock()
-        with (patch("src.gui.main_window.sys.platform", "darwin"),
-              patch("src.gui.main_window.threading.Thread") as thread):
+        with (patch("sys.platform", "darwin"),
+              patch("threading.Thread") as thread):
             GhostyTool.check_system_updates(window)
             thread.assert_called_once_with(target=window._macos_update_check_thread, daemon=True)
 
@@ -32,8 +32,8 @@ class DesktopPlatformRoutingTests(unittest.TestCase):
 
     def test_non_apt_linux_has_no_apt_update_action(self):
         window = Mock(pkg_manager="dnf")
-        with (patch("src.gui.main_window.sys.platform", "linux"),
-              patch("src.gui.main_window.threading.Thread") as thread):
+        with (patch("sys.platform", "linux"),
+              patch("threading.Thread") as thread):
             GhostyTool.check_system_updates(window)
         thread.assert_not_called()
 
@@ -41,9 +41,9 @@ class DesktopPlatformRoutingTests(unittest.TestCase):
         for platform in ("darwin", "linux"):
             with self.subTest(platform=platform):
                 window = Mock()
-                with (patch("src.gui.main_window.sys.platform", platform),
-                      patch("src.gui.main_window.subprocess.run") as run,
-                      patch("src.gui.main_window.subprocess.Popen") as popen):
+                with (patch("sys.platform", platform),
+                      patch("subprocess.run") as run,
+                      patch("subprocess.Popen") as popen):
                     GhostyTool.run_disk_cleanup(window)
                     GhostyTool.install_windows_updates(window)
                 window.run_system_maintenance.assert_called_once_with()
@@ -52,7 +52,7 @@ class DesktopPlatformRoutingTests(unittest.TestCase):
 
     def test_missing_unix_sensors_do_not_offer_windows_installer(self):
         window = Mock()
-        with patch("src.gui.main_window.sys.platform", "linux"):
+        with patch("sys.platform", "linux"):
             GhostyTool._on_sensors_ready(window, {})
         window.lhm_download_btn.setVisible.assert_called_once_with(False)
         window.lhm_launch_btn.setVisible.assert_called_once_with(False)
