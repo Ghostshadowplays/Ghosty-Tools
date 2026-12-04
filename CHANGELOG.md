@@ -2,6 +2,20 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.22
+
+### Changes
+
+- Add product tour GIF to README (c63f171)
+- Update test_game_monitor.py (30afa39)
+- Split GUI pages and add storage insights (ae4c8df)
+- Add PC checkup and app list migration (927240b)
+- Add AI help, game reports, and guided recovery (cc93f10)
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.21...v8.0.22
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.22)
+
 ## v8.0.21
 
 ### Changes

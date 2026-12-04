@@ -18,15 +18,19 @@ Ghosty Tools is a high-performance, modular utility designed to secure and optim
 </p>
 
 <!-- whats-new:start -->
-## 🆕 What's New in v8.0.21
+## 🆕 What's New in v8.0.22
 
 ### Changes
 
-- Improve cross-platform workflows and build validation (ae3bfcb)
+- Add product tour GIF to README (c63f171)
+- Update test_game_monitor.py (30afa39)
+- Split GUI pages and add storage insights (ae4c8df)
+- Add PC checkup and app list migration (927240b)
+- Add AI help, game reports, and guided recovery (cc93f10)
 
-**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.20...v8.0.21
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.21...v8.0.22
 
-[Release details](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.21) · [Release history](CHANGELOG.md)
+[Release details](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.22) · [Release history](CHANGELOG.md)
 <!-- whats-new:end -->
 
 ## ✨ Features
