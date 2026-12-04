@@ -172,6 +172,43 @@ class ThemeStyleWindowTests(unittest.TestCase):
         window.set_design_style("Ghosty")
         window.appearance_dialog.apply_preset("Ghosty Neon")
 
+    def test_glass_works_with_every_style_and_colour_theme(self):
+        window = self.window
+        window._s_glass.click()
+        self.assertTrue(window.theme_manager.glass)
+        self.assertTrue(window._s_glass_level.isEnabled())
+        window._s_glass_level.setValue(80)  # keyboard-style change applies immediately
+        self.assertEqual(window.theme_manager.glass_level, 80)
+        self.assertEqual(window._s_glass_value.text(), "80%")
+        clear_sheet = window.styleSheet()
+        window._s_glass_level.setValue(10)
+        self.assertNotEqual(clear_sheet, window.styleSheet())
+        for style in ThemeManager.STYLES:
+            window.set_design_style(style)
+            self.assertTrue(window.backdrop.enabled)  # glass always has something to show through
+            for preset in ThemeManager.DEFAULT_THEMES:
+                window.appearance_dialog.apply_preset(preset)
+                self.assertIn("QFrame#DashboardCard", window.styleSheet())
+        window._s_window_opacity.setValue(80)
+        self.assertEqual(window.theme_manager.window_opacity, 80)
+        reloaded = ThemeManager(window.theme_manager.config_path)
+        self.assertTrue(reloaded.glass)
+        self.assertEqual((reloaded.glass_level, reloaded.window_opacity), (10, 80))
+        window._s_window_opacity.setValue(100)
+        window._s_glass.click()
+        self.assertFalse(window.theme_manager.glass)
+        window.set_design_style("Professional")
+        self.assertFalse(window.backdrop.enabled)
+        window.set_design_style("Ghosty")
+        window.appearance_dialog.apply_preset("Ghosty Neon")
+
+    def test_glass_settings_are_clamped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "theme.json"
+            path.write_text(json.dumps({"glass": True, "glass_level": 500, "window_opacity": 5}), encoding="utf-8")
+            manager = ThemeManager(str(path))
+            self.assertEqual((manager.glass_level, manager.window_opacity), (100, 60))
+
     def test_theming_lives_only_in_settings(self):
         window = self.window
         for removed in ("style_combo", "appearance_btn", "guide_switch", "help_btn", "colour_options_btn"):

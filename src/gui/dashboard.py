@@ -768,21 +768,50 @@ class BackdropWidget(QWidget):
         self._pixmap = None
         self._opacity = 1.0
 
-    def set_backdrop(self, enabled, first="#d61cff", second="#00eeff", background="#05041a"):
+    def set_backdrop(self, enabled, first="#d61cff", second="#00eeff", background="#05041a", soft=False):
+        """enabled: draw a backdrop at all. soft: calm colour glow (for glass on the Professional
+        style) instead of the Ghosty neon waves."""
         light = QColor(background).lightness() > 150
-        key = (enabled, first, second, light)
+        key = (enabled, first, second, background, light, soft)
         if key == self._key:
             return
         self._key = key
         self._enabled = enabled
-        self._opacity = 0.22 if light else 1.0
         self._background = QColor(background)
-        if enabled:
+        if enabled and soft:
+            self._opacity = 1.0
+            self._pixmap = self._paint_soft_glow(first, second, background, light)
+        elif enabled:
             from src.gui.maintenance_window import paint_neon_waves
+            self._opacity = 0.22 if light else 1.0
             self._pixmap = paint_neon_waves(*self.RENDER_SIZE, first=first, second=second)
         else:
             self._pixmap = None
         self.update()
+
+    def _paint_soft_glow(self, first, second, background, light):
+        """Large, gentle colour pools so glass panels have something to show through."""
+        from PyQt6.QtGui import QRadialGradient
+        width, height = self.RENDER_SIZE
+        pixmap = QPixmap(width, height)
+        pixmap.fill(QColor(background))
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        strength = 70 if light else 95
+        for cx, cy, radius, colour, alpha in ((0.18, 0.22, 0.55, first, strength), (0.86, 0.78, 0.60, second, strength),
+                                              (0.70, 0.12, 0.38, second, strength // 2),
+                                              (0.30, 0.92, 0.42, first, strength // 2)):
+            gradient = QRadialGradient(QPointF(width * cx, height * cy), width * radius)
+            c = QColor(colour)
+            c.setAlpha(alpha)
+            gradient.setColorAt(0.0, c)
+            c.setAlpha(0)
+            gradient.setColorAt(1.0, c)
+            painter.setBrush(gradient)
+            painter.drawRect(QRectF(0, 0, width, height))
+        painter.end()
+        return pixmap
 
     @property
     def enabled(self):

@@ -310,8 +310,12 @@ class GhostyTool(QMainWindow):
         if hasattr(self, "dashboard"):
             self.dashboard.apply_theme(colors, style)
         if hasattr(self, "backdrop"):
-            self.backdrop.set_backdrop(bool(style.get("neon")), colors["primary"], colors["secondary"],
-                                       colors["background"])
+            neon = bool(style.get("neon"))
+            glass = self.theme_manager.glass
+            self.backdrop.set_backdrop(neon or glass, colors["primary"], colors["secondary"],
+                                       colors["background"], soft=glass and not neon)
+        self.setWindowOpacity(self.theme_manager.window_opacity / 100.0)
+        self._sync_glass_controls()
         track = QColor(colors["surface"]).lighter(170).name()
         for switch in (getattr(self, "_s_guide_mode", None),):
             if switch is not None:
@@ -339,6 +343,41 @@ class GhostyTool(QMainWindow):
         if self.theme_manager.set_style(style_name):
             self.apply_current_theme()
             self.log_signal.emit(f"UI style set to {ThemeManager.STYLES[style_name]['label']}", "info")
+
+    def set_glass(self, enabled=None, level=None, window_opacity=None):
+        """Glass panels and window see-through; both work with every UI style and colour theme."""
+        self.theme_manager.set_glass(enabled, level, window_opacity)
+        self.apply_current_theme()
+
+    def _sync_glass_controls(self):
+        tm = self.theme_manager
+        for widget, value in ((getattr(self, "_s_glass", None), tm.glass),
+                              (getattr(self, "_s_glass_level", None), tm.glass_level),
+                              (getattr(self, "_s_window_opacity", None), tm.window_opacity)):
+            if widget is None:
+                continue
+            blocked = widget.blockSignals(True)
+            if isinstance(value, bool):
+                widget.setChecked(value)
+            else:
+                widget.setValue(value)
+            widget.blockSignals(blocked)
+        if hasattr(self, "_s_glass_level"):
+            self._s_glass_level.setEnabled(tm.glass)
+            self._s_glass_value.setText(f"{tm.glass_level}%")
+            self._s_window_value.setText(f"{tm.window_opacity}%")
+
+    def _glass_slider_changed(self, slider, apply):
+        """Update the number while dragging; apply when released (or at once for keyboard changes)."""
+        if slider is self._s_glass_level:
+            self._s_glass_value.setText(f"{slider.value()}%")
+        else:
+            self._s_window_value.setText(f"{slider.value()}%")
+        if not slider.isSliderDown() or apply:
+            if slider is self._s_glass_level:
+                self.set_glass(level=slider.value())
+            else:
+                self.set_glass(window_opacity=slider.value())
 
     def _sync_style_controls(self):
         style = self.theme_manager.style
@@ -3792,6 +3831,52 @@ class GhostyTool(QMainWindow):
         self.appearance_dialog.setParent(style_card)
         style_card.layout.addWidget(self.appearance_dialog)
         self.appearance_dialog.setVisible(True)
+
+        glass_heading = QLabel("GLASS")
+        glass_heading.setObjectName("SectionTitle")
+        style_card.layout.addSpacing(6)
+        style_card.layout.addWidget(glass_heading)
+        glass_note = QLabel("See-through frosted panels. Works with both UI styles and every colour theme.")
+        glass_note.setObjectName("MutedText")
+        glass_note.setWordWrap(True)
+        style_card.layout.addWidget(glass_note)
+        from PyQt6.QtWidgets import QSlider
+        glass_row = QHBoxLayout()
+        glass_row.setSpacing(8)
+        self._s_glass = ToggleSwitch("Glass panels")
+        self._s_glass.toggled.connect(lambda on: self.set_glass(enabled=on))
+        glass_row.addWidget(self._s_glass)
+        glass_row.addWidget(QLabel("Glass panels"))
+        glass_row.addSpacing(12)
+        glass_row.addWidget(QLabel("Transparency"))
+        self._s_glass_level = QSlider(Qt.Orientation.Horizontal)
+        self._s_glass_level.setRange(0, 100)
+        self._s_glass_level.setAccessibleName("Glass transparency")
+        self._s_glass_level.setToolTip("Left: more solid panels. Right: clearer glass.")
+        self._s_glass_level.valueChanged.connect(lambda _: self._glass_slider_changed(self._s_glass_level, False))
+        self._s_glass_level.sliderReleased.connect(lambda: self._glass_slider_changed(self._s_glass_level, True))
+        glass_row.addWidget(self._s_glass_level, 1)
+        self._s_glass_value = QLabel()
+        self._s_glass_value.setFixedWidth(40)
+        glass_row.addWidget(self._s_glass_value)
+        style_card.layout.addLayout(glass_row)
+        window_row = QHBoxLayout()
+        window_row.setSpacing(8)
+        window_label = QLabel("Window see-through")
+        window_label.setToolTip("Makes the whole Ghosty window see-through so your desktop shows behind it. 100% = solid.")
+        window_row.addWidget(window_label)
+        self._s_window_opacity = QSlider(Qt.Orientation.Horizontal)
+        self._s_window_opacity.setRange(60, 100)
+        self._s_window_opacity.setAccessibleName("Window opacity")
+        self._s_window_opacity.setToolTip(window_label.toolTip())
+        self._s_window_opacity.valueChanged.connect(lambda _: self._glass_slider_changed(self._s_window_opacity, False))
+        self._s_window_opacity.sliderReleased.connect(lambda: self._glass_slider_changed(self._s_window_opacity, True))
+        window_row.addWidget(self._s_window_opacity, 1)
+        self._s_window_value = QLabel()
+        self._s_window_value.setFixedWidth(40)
+        window_row.addWidget(self._s_window_value)
+        style_card.layout.addLayout(window_row)
+        self._sync_glass_controls()
 
         options_row = QHBoxLayout()
         options_row.setSpacing(8)

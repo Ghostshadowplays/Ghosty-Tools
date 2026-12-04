@@ -158,6 +158,9 @@ class ThemeManager:
         self.style = self.DEFAULT_STYLE
         self.bg_intensity = 50
         self.custom_colors = {}
+        self.glass = False
+        self.glass_level = 45        # 0 = solid panels, 100 = almost clear
+        self.window_opacity = 100    # whole window, 60–100 %
         self.load_settings()
 
     def load_settings(self):
@@ -170,6 +173,9 @@ class ThemeManager:
                     self.custom_colors = data.get("custom_colors", {})
                     style = data.get("style", self.DEFAULT_STYLE)
                     self.style = style if style in self.STYLES else self.DEFAULT_STYLE
+                    self.glass = bool(data.get("glass", False))
+                    self.glass_level = self._clamp(data.get("glass_level", 45), 0, 100, 45)
+                    self.window_opacity = self._clamp(data.get("window_opacity", 100), 60, 100, 100)
             except:
                 pass
 
@@ -181,7 +187,27 @@ class ThemeManager:
                 "bg_intensity": self.bg_intensity,
                 "custom_colors": self.custom_colors,
                 "style": self.style,
+                "glass": self.glass,
+                "glass_level": self.glass_level,
+                "window_opacity": self.window_opacity,
             }, f)
+
+    @staticmethod
+    def _clamp(value, low, high, default):
+        try:
+            return max(low, min(high, int(value)))
+        except (TypeError, ValueError):
+            return default
+
+    def set_glass(self, enabled=None, level=None, window_opacity=None):
+        """Glass panels: works on top of any UI style and colour theme."""
+        if enabled is not None:
+            self.glass = bool(enabled)
+        if level is not None:
+            self.glass_level = self._clamp(level, 0, 100, self.glass_level)
+        if window_opacity is not None:
+            self.window_opacity = self._clamp(window_opacity, 60, 100, self.window_opacity)
+        self.save_settings()
 
     def style_settings(self):
         return self.STYLES.get(self.style, self.STYLES[self.DEFAULT_STYLE])
@@ -460,7 +486,44 @@ class ThemeManager:
             }}
             QTreeView::indicator:checked, QListView::indicator:checked {{ background: {accent}; border-color: {accent}; }}
             QToolTip {{ background: {surface}; color: {text}; border: 1px solid {border}; padding: 6px; }}
-        """ + (self._neon_overrides(locals()) if neon else "")
+        """ + (self._neon_overrides(locals()) if neon else "") + (self._glass_overrides(locals()) if self.glass else "")
+
+    def _glass_overrides(self, v):
+        """Frosted-glass panels: see-through fills with a light edge, strength set by glass_level."""
+        rgba, blend = v["rgba"], v["blend"]
+        surface, background, sidebar, accent = v["surface"], v["background"], v["sidebar"], v["accent"]
+        text, radius = v["text"], v["radius"]
+        light = QColor(background).lightness() > 150
+        clear = self.glass_level / 100.0
+        panel = round(235 - clear * 200)          # 235 (nearly solid) … 35 (almost clear)
+        chrome = round(245 - clear * 170)
+        sheen = "255, 255, 255" if not light else "255, 255, 255"
+        edge_hi = 150 if light else 90
+        edge_lo = 60 if light else 28
+        tint = blend(surface, "#ffffff" if not light else surface, 0.04)
+        fill = (f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {rgba(blend(tint, '#ffffff', 0.06), min(255, panel + 12))}, "
+                f"stop:1 {rgba(tint, panel)})")
+        edge = (f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba({sheen}, {edge_hi}), "
+                f"stop:0.5 rgba({sheen}, {edge_lo}), stop:1 {rgba(accent, 110)})")
+        return f"""
+            QMainWindow {{ background: {background}; }}
+            QWidget#RightPanel {{ background: transparent; }}
+            QFrame#Sidebar {{ background: {rgba(sidebar, chrome)}; border-right: 1px solid rgba({sheen}, {edge_lo + 20}); }}
+            QFrame#HeaderFrame {{ background: {rgba(background, max(30, chrome - 40))}; border-bottom: 1px solid rgba({sheen}, {edge_lo + 10}); }}
+            QFrame#WorkspaceFooter {{ background: {rgba(background, max(30, chrome - 30))}; border-top: 1px solid rgba({sheen}, {edge_lo + 10}); }}
+            QFrame#GuideBanner {{ background: {rgba(surface, max(40, panel))}; }}
+            QFrame#DashboardCard, QFrame#MonitorCard, QFrame#DashboardHero, QGroupBox {{
+                background: {fill}; border: 1px solid {edge}; border-radius: {radius}px;
+            }}
+            QFrame#DashboardHero {{ border-top: 2px solid {edge}; }}
+            QTreeWidget, QListWidget, QTabWidget::pane, QTextEdit, QPlainTextEdit, QTextBrowser {{
+                background: {rgba(surface, max(40, panel - 20))};
+            }}
+            QPushButton {{ background: {rgba(surface, max(50, panel))}; }}
+            QPushButton:hover {{ background: {rgba(blend(surface, text, 0.12), max(70, panel))}; }}
+            QPushButton#ThemeTile {{ background: {rgba(surface, max(50, panel))}; }}
+            QLineEdit, QComboBox, QSpinBox {{ background: {rgba(background, max(60, panel))}; }}
+        """
 
     @staticmethod
     def _neon_overrides(v):
