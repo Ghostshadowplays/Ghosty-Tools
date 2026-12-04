@@ -1,16 +1,102 @@
 """Shared widgets for the Ghosty control room."""
 
 from collections import deque
+from datetime import date, timedelta
+import sys
 
-from PyQt6.QtCore import Qt, QRectF, QPointF, QSize
-from PyQt6.QtGui import QPainter, QColor, QPen, QFont, QPainterPath, QPixmap, QPaintEvent, QResizeEvent
+from PyQt6.QtCore import QLocale, Qt, QRectF, QPointF, QSize, QTimer
+from PyQt6.QtGui import QPainter, QColor, QLinearGradient, QPen, QFont, QPainterPath, QPixmap, QPaintEvent, QResizeEvent
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
-    QGridLayout, QProgressBar, QSizePolicy, QStackedWidget, QLayout, QTextBrowser,
+    QGridLayout, QSizePolicy, QStackedWidget, QLayout, QTextBrowser,
 )
 
 from src.gui.icons import tool_icon
 from src.utils.helpers import get_resource_path
+
+
+def _western_easter(year):
+    """Calculate Gregorian Easter Sunday using Oudin's algorithm."""
+    # https://aa.usno.navy.mil/faq/easter
+    century = year // 100
+    lunar_cycle = year % 19
+    correction = max(0, century - 17) // 25
+    moon = (century - century // 4 - (century - correction) // 3 + 19 * lunar_cycle + 15) % 30
+    moon -= (moon // 28) * (1 - (moon // 28) * (29 // (moon + 1)) * ((21 - lunar_cycle) // 11))
+    weekday = (year + year // 4 + moon + 2 - century + century // 4) % 7
+    return date(year, 3, 28) + timedelta(days=moon - weekday)
+
+
+def _mascot_region():
+    if sys.platform == "win32":
+        import ctypes
+
+        try:
+            region = ctypes.create_unicode_buffer(16)
+            if ctypes.windll.kernel32.GetUserDefaultGeoName(region, len(region)):
+                return region.value
+        except (AttributeError, OSError):
+            pass
+    return QLocale.territoryToCode(QLocale.system().territory())
+
+
+def _mascot_filename(today, region):
+    if (today.month, today.day) in ((12, 31), (1, 1)):
+        return "Neon_New_Year_Ghost_Mascot.png"
+    if region == "GB" and (today.month, today.day) == (11, 5):
+        return "Neon_Bonfire_Ghost_Mascot.png"
+    if region == "US" and today.month == 11:
+        first_day = date(today.year, 11, 1)
+        thanksgiving = first_day + timedelta(days=(3 - first_day.weekday()) % 7 + 21)
+        if 0 <= (today - thanksgiving).days <= 3:
+            return "Neon_Thanksgiving_Ghost_Mascot.png"
+    if today.month == 12 and today.day <= 25:
+        return "Neon_Santa_Ghost Mascot.png"
+    if today.month == 10 and today.day >= 25:
+        return "Neon_Halloween_Ghost_Mascot.png"
+    if today.month in (3, 4) and -2 <= (today - _western_easter(today.year)).days <= 1:
+        return "Neon_Easter_Ghost_Mascot.png"
+    return "Neon_ghost_mascot.png"
+
+
+class GhostyMascot(QLabel):
+    def __init__(self, size, parent=None):
+        super().__init__(parent)
+        self.setAccessibleName("Ghosty mascot")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setFixedSize(size, size)
+        self._artwork_name = None
+        self.artwork = QPixmap()
+        self._refresh_artwork()
+        self._season_timer = QTimer(self)
+        self._season_timer.timeout.connect(self._refresh_artwork)
+        self._season_timer.start(60_000)
+
+    def _refresh_artwork(self):
+        name = _mascot_filename(date.today(), _mascot_region())
+        if name == self._artwork_name:
+            return
+        self._artwork_name = name
+        self.artwork = QPixmap(get_resource_path(f"images/{name}"))
+        if self.artwork.isNull():
+            self.artwork = QPixmap(get_resource_path("images/Neon_ghost_mascot.png"))
+        if self.artwork.isNull():
+            original = QPixmap(get_resource_path("images/ghostmascot.png"))
+            self.artwork = original.copy(376, 142, 736, 810) if not original.isNull() else original
+        self._scale_artwork()
+
+    def set_display_size(self, size):
+        if self.width() == size and self.height() == size:
+            return
+        self.setFixedSize(size, size)
+        self._scale_artwork()
+
+    def _scale_artwork(self):
+        if not self.artwork.isNull():
+            self.setPixmap(self.artwork.scaled(
+                self.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
 
 
 class WorkspaceStack(QStackedWidget):
@@ -80,15 +166,17 @@ class NavButton(QPushButton):
 
 
 class CircularProgressBar(QWidget):
-    """The existing health-score interface, presented as a segmented readout."""
+    """System Pulse score on a circular track."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._value = 0
         self._has_reading = False
         self._status = "Waiting for a reading"
-        self._color = QColor("#78e6c4")
-        self.setFixedSize(210, 108)
+        self._color = self.palette().highlight().color()
+        self._track = self.palette().mid().color()
+        self._ink = self.palette().windowText().color()
+        self.setFixedSize(92, 92)
         self.setAccessibleName("System health score")
 
     @property
@@ -115,20 +203,19 @@ class CircularProgressBar(QWidget):
     def paintEvent(self, event: QPaintEvent | None = None) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(self.palette().windowText().color())
-        painter.setFont(QFont("Segoe UI", 38, QFont.Weight.DemiBold))
-        painter.drawText(QRectF(0, 0, 110, 63), Qt.AlignmentFlag.AlignLeft, str(self._value) if self._has_reading else "—")
-        painter.setPen(QColor("#81958e"))
-        painter.setFont(QFont("Segoe UI", 11))
-        painter.drawText(QRectF(114, 29, 90, 28), Qt.AlignmentFlag.AlignLeft, "/ 100")
-        painter.setPen(self._color)
-        painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Medium))
-        painter.drawText(QRectF(0, 65, 210, 20), Qt.AlignmentFlag.AlignLeft, self._status)
-        painter.setPen(Qt.PenStyle.NoPen)
-        for index in range(20):
-            active = self._value > index * 5
-            painter.setBrush(self._color if active else QColor("#293b35"))
-            painter.drawRoundedRect(QRectF(index * 10.5, 96, 7, 5), 1.5, 1.5)
+        bounds = QRectF(6, 6, 80, 80)
+        painter.setPen(QPen(self._track, 7))
+        painter.drawEllipse(bounds)
+        if self._has_reading and self._value:
+            painter.setPen(QPen(self._color, 7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(bounds, 90 * 16, round(-360 * 16 * self._value / 100))
+        painter.setPen(self._ink)
+        font = QFont()
+        font.setFamilies(["Space Grotesk", "Inter", "Segoe UI"])
+        font.setPixelSize(30)
+        font.setWeight(QFont.Weight.Bold)
+        painter.setFont(font)
+        painter.drawText(bounds, Qt.AlignmentFlag.AlignCenter, str(self._value) if self._has_reading else "—")
 
 
 class Sparkline(QWidget):
@@ -170,7 +257,14 @@ class Sparkline(QWidget):
         fill.closeSubpath()
         shade = QColor(self.color)
         shade.setAlpha(20)
-        painter.fillPath(fill, shade)
+        transparent = QColor(shade)
+        transparent.setAlpha(0)
+        crest = min(point.y() for point in points)
+        fade_end = min(crest + 18, bounds.bottom() + 1)
+        wash = QLinearGradient(0, crest, 0, fade_end)
+        wash.setColorAt(0, shade)
+        wash.setColorAt(1, transparent)
+        painter.fillPath(fill, wash)
         painter.setPen(QPen(self.color, 1.7))
         painter.drawPath(line)
 
@@ -206,7 +300,7 @@ class DashboardCard(QFrame):
 
 
 class MonitorCard(DashboardCard):
-    def __init__(self, title, color="#78e6c4", parent=None):
+    def __init__(self, title, parent=None):
         super().__init__(title, parent)
         self.setObjectName("MonitorCard")
         self.layout.setContentsMargins(18, 14, 18, 14)
@@ -218,22 +312,11 @@ class MonitorCard(DashboardCard):
         self.details_label.setObjectName("MutedText")
         self.details_label.setWordWrap(True)
         self.layout.addWidget(self.details_label)
-        self.sparkline = Sparkline(color)
+        self.sparkline = Sparkline(self.palette().highlight().color())
         self.layout.addWidget(self.sparkline)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 100)
-        self.bar.setFixedHeight(3)
-        self.bar.setTextVisible(False)
-        self.bar.setStyleSheet(
-            f"QProgressBar {{ background: transparent; border: none; }}"
-            f"QProgressBar::chunk {{ background: {color}; }}"
-        )
-        self.layout.addWidget(self.bar)
-
     def set_reading(self, value, details=None):
         value = max(0, min(100, int(value)))
         self.value_label.setText(f"{value}%")
-        self.bar.setValue(value)
         self.sparkline.add_sample(value)
         if details is not None:
             self.details_label.setText(details)
@@ -241,7 +324,6 @@ class MonitorCard(DashboardCard):
     def set_unavailable(self, details):
         self.value_label.setText("—")
         self.details_label.setText(details)
-        self.bar.setValue(0)
         self.sparkline.samples.clear()
         self.sparkline.update()
 
@@ -252,49 +334,48 @@ class DashboardPage(QWidget):
         self.layout = QVBoxLayout(self)
         self.layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         self.layout.setContentsMargins(28, 26, 28, 26)
-        self.layout.setSpacing(20)
+        self.layout.setSpacing(16)
 
         hero = QFrame()
         hero.setObjectName("DashboardHero")
         hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(26, 22, 26, 22)
+        hero_layout.setContentsMargins(20, 18, 20, 18)
         hero_layout.setSpacing(22)
         intro = QVBoxLayout()
         intro.setSpacing(8)
-        eyebrow = QLabel("GHOSTY TOOLS  /  CONTROL ROOM")
+        eyebrow = QLabel("YOUR MACHINE. YOUR COMMAND.")
         eyebrow.setObjectName("HeroEyebrow")
         intro.addWidget(eyebrow)
-        self.title_label = QLabel("Your machine.\nYour command.")
+        self.title_label = QLabel("Run a scan to see how your PC is doing.")
+        self.title_label.setWordWrap(True)
         self.title_label.setObjectName("HeroTitle")
         intro.addWidget(self.title_label)
+        self.attention_summary = QLabel()
+        self.attention_summary.setObjectName("MutedText")
+        self.attention_summary.setWordWrap(True)
+        self.attention_summary.hide()
+        intro.addWidget(self.attention_summary)
         self.os_label = QLabel("Reading your system…")
         self.os_label.setObjectName("MutedText")
         self.os_label.setWordWrap(True)
         intro.addWidget(self.os_label)
-        hero_layout.addLayout(intro, 1)
-        self.mascot_label = QLabel()
-        self.mascot_label.setAccessibleName("Ghosty mascot")
-        self.mascot_label.setFixedSize(190, 145)
-        self.mascot_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mascot = QPixmap(get_resource_path("images/ghostmascot.png"))
-        if not mascot.isNull():
-            self.mascot_label.setPixmap(mascot.scaled(
-                190, 145, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            ))
-        self.mascot_label.hide()
-        hero_layout.addWidget(self.mascot_label)
+        hero_layout.addLayout(intro, 3)
+        self.mascot_label = GhostyMascot(132)
+        hero_layout.insertWidget(0, self.mascot_label)
         health = QVBoxLayout()
         health.setSpacing(6)
         health_title = QLabel("SYSTEM PULSE")
         health_title.setObjectName("SectionTitle")
         health.addWidget(health_title)
         self.health_circle = CircularProgressBar()
-        health.addWidget(self.health_circle)
+        hero_layout.addWidget(self.health_circle)
+        self.health_status = QLabel("Waiting for a reading")
+        self.health_status.setObjectName("PulseStatus")
+        health.addWidget(self.health_status)
         self.health_warning = QLabel("Checking CPU, memory and storage…")
         self.health_warning.setObjectName("MutedText")
         self.health_warning.setWordWrap(True)
-        self.health_warning.setMaximumWidth(250)
+        self.health_warning.setMinimumWidth(235)
         health.addWidget(self.health_warning)
         self.health_details_btn = QPushButton("How is this scored?")
         self.health_details_btn.setObjectName("LinkButton")
@@ -302,7 +383,7 @@ class DashboardPage(QWidget):
         self.health_details_btn.setFlat(True)
         self.health_details_btn.setMaximumWidth(250)
         health.addWidget(self.health_details_btn)
-        hero_layout.addLayout(health)
+        hero_layout.addLayout(health, 2)
         self.layout.addWidget(hero)
 
         self.system_card = DashboardCard("Your system / hardware & operating system")
@@ -330,59 +411,92 @@ class DashboardPage(QWidget):
             lambda expanded: self.system_details_toggle.setText("Hide details" if expanded else "System details")
         )
         self.system_card.layout.addWidget(self.system_details)
-        self.layout.addWidget(self.system_card)
 
-        telemetry_heading = QHBoxLayout()
-        label = QLabel("LIVE TELEMETRY")
-        label.setObjectName("SectionTitle")
-        telemetry_heading.addWidget(label)
-        telemetry_heading.addStretch()
-        note = QLabel("Recent samples · refreshes every 2 seconds")
-        note.setObjectName("MutedText")
-        telemetry_heading.addWidget(note)
-        self.layout.addLayout(telemetry_heading)
         monitors = QHBoxLayout()
-        monitors.setSpacing(12)
-        self.cpu_card = MonitorCard("Processor", "#78e6c4")
-        self.mem_card = MonitorCard("Memory", "#93b8f5")
-        self.gpu_card = MonitorCard("Graphics", "#c5adf3")
+        monitors.setSpacing(16)
+        self.cpu_card = MonitorCard("Processor")
+        self.mem_card = MonitorCard("Memory")
+        self.gpu_card = MonitorCard("Graphics")
         self.gpu_card.details_label.setText("Reading GPU load from the display driver…")
         for card in (self.cpu_card, self.mem_card, self.gpu_card):
             monitors.addWidget(card, 1)
         self.layout.addLayout(monitors)
 
-        lower = QGridLayout()
-        lower.setSpacing(14)
-        lower.setColumnStretch(0, 3)
-        lower.setColumnStretch(1, 2)
-        self.actions_card = DashboardCard("Make your next move")
+        lower = QHBoxLayout()
+        lower.setSpacing(16)
+        left = QVBoxLayout()
+        right = QVBoxLayout()
+        left.setSpacing(16)
+        right.setSpacing(16)
+        lower.addLayout(left, 6)
+        lower.addLayout(right, 5)
+        self.attention_card = DashboardCard("Needs attention")
+        self.attention_rows = QVBoxLayout()
+        self.attention_card.layout.addLayout(self.attention_rows)
+        self.actions_card = DashboardCard("Quick actions")
         self.scan_btn = QPushButton("Run security scan")
         self.scan_btn.setObjectName("PrimaryBtn")
         self.scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.tune_btn = QPushButton("Quick tune-up")
         self.tune_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        primary_actions = QHBoxLayout()
-        primary_actions.setSpacing(8)
-        primary_actions.addWidget(self.scan_btn, 1)
-        primary_actions.addWidget(self.tune_btn, 1)
-        self.actions_card.layout.addLayout(primary_actions)
-        self.storage_card = DashboardCard("Storage / space to breathe")
+        self.quick_actions = QGridLayout()
+        self.quick_actions.setSpacing(8)
+        self.quick_actions.addWidget(self.scan_btn, 0, 0)
+        self.quick_actions.addWidget(self.tune_btn, 0, 1)
+        self.actions_card.layout.addLayout(self.quick_actions)
+        self.storage_card = DashboardCard("Storage")
         self.storage_grid = QVBoxLayout()
-        self.storage_grid.setSpacing(6)
+        self.storage_grid.setSpacing(8)
         self.storage_card.layout.addLayout(self.storage_grid)
         self.alerts_card = DashboardCard("System signals")
         self.activity_card = DashboardCard("Recent activity")
-        lower.addWidget(self.actions_card, 0, 0)
-        lower.addWidget(self.alerts_card, 0, 1)
-        lower.addWidget(self.storage_card, 1, 0)
-        lower.addWidget(self.activity_card, 1, 1)
+        left.addWidget(self.attention_card)
+        left.addWidget(self.actions_card)
+        right.addWidget(self.storage_card)
+        right.addWidget(self.alerts_card, 1)
         self.layout.addLayout(lower)
+        self.layout.addWidget(self.activity_card)
         self.layout.addStretch()
+
+    def set_pulse_headline(self, score):
+        if score is None:
+            headline = "Run a scan to see how your PC is doing."
+        elif score >= 80:
+            headline = "Your PC is in good shape."
+        elif score >= 60:
+            headline = "Your PC is doing fine. A few things are worth a look."
+        else:
+            headline = "Your PC needs attention."
+        self.title_label.setText(headline)
+
+    def set_attention_summary(self, count, last_scan):
+        noun = "thing needs" if count == 1 else "things need"
+        detail = f"{count} {noun} attention"
+        if last_scan:
+            detail += f" · last scan {last_scan['time']}"
+        self.attention_summary.setText(detail)
+        self.attention_summary.setVisible(count > 0)
+
+    def set_pulse_status(self, status):
+        self.health_status.setText(status)
+        role = {"Excellent": "good", "Good": "good", "Fair": "warning", "Poor": "problem"}.get(status)
+        self.health_status.setProperty("role", role)
+        self.health_status.style().unpolish(self.health_status)
+        self.health_status.style().polish(self.health_status)
+
+    def apply_theme(self, colors):
+        for card, role in ((self.cpu_card, "primary"), (self.mem_card, "secondary"),
+                           (self.gpu_card, "primary")):
+            card.sparkline.color = QColor(colors[role])
+            card.sparkline.update()
+        self.health_circle._track = QColor(colors["border"])
+        self.health_circle._color = QColor(colors["primary"])
+        self.health_circle._ink = QColor(colors["card_text"])
+        self.health_circle.update()
 
     def resizeEvent(self, event: QResizeEvent | None = None) -> None:
         super().resizeEvent(event)
-        pixmap = self.mascot_label.pixmap()
-        self.mascot_label.setVisible(self.width() >= 860 and pixmap is not None and not pixmap.isNull())
+        self.mascot_label.set_display_size(132 if self.width() >= 840 else 96)
 
 
 class NotificationBanner(QFrame):

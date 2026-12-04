@@ -20,19 +20,24 @@ class ServicesPanel(QWidget):
         self.records = []
         self.busy = False
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search service name, display name, status or startup type")
         self.search.textChanged.connect(self.filter)
         layout.addWidget(self.search)
         self.status = QLabel("Refresh to load all Windows services. Select one or more services for a coordinated transaction.")
+        self.status.setObjectName("MutedText")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.services = QListWidget()
         self.services.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.services.currentItemChanged.connect(self.details)
+        self.services.setMinimumHeight(200)
         layout.addWidget(self.services)
         self.information = QTextEdit()
         self.information.setReadOnly(True)
+        self.information.setObjectName("LogText")
         self.information.setMaximumHeight(160)
         layout.addWidget(self.information)
         self.startup = QComboBox()
@@ -41,6 +46,9 @@ class ServicesPanel(QWidget):
             self.startup.addItem(label, action)
         layout.addWidget(self.startup)
         actions = QGridLayout()
+        actions.setSpacing(8)
+        for column in range(3):
+            actions.setColumnStretch(column, 1)
         self.buttons = []
         for index, (label, callback) in enumerate((("Refresh Services", self.refresh),
                 ("Start Service", lambda: self.change("start")), ("Stop Service", lambda: self.change("stop")),
@@ -48,6 +56,10 @@ class ServicesPanel(QWidget):
                 ("Apply Startup Type", lambda: self.change(self.startup.currentData())),
                 ("View Service Details", self.details), ("View Recovery", self.window.recovery_controller.show))):
             button = QPushButton(label)
+            if label == "Refresh Services":
+                button.setObjectName("PrimaryBtn")
+            elif label == "Stop Service":
+                button.setObjectName("DangerBtn")
             button.clicked.connect(callback)
             self.buttons.append(button)
             actions.addWidget(button, index // 3, index % 3)

@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import socket
 import secrets
 import shutil
 import sqlite3
@@ -106,7 +107,17 @@ class RecoveryStore:
                  secure=True, minimum_free_bytes=64 * 1024 * 1024, open_existing=False):
         self.root = Path(root)
         self.identity = identity or (windows_identity() if os.name == "nt" else getpass.getuser())
-        self.machine = hashlib.sha256(platform.node().casefold().encode()).hexdigest()
+        # On Windows, platform.node() uses this same hostname but also probes the OS version.
+        if os.name == "nt":
+            try:
+                hostname = socket.gethostname()
+            except OSError:
+                hostname = ""
+            if hostname == "unknown":
+                hostname = ""
+        else:
+            hostname = platform.node()
+        self.machine = hashlib.sha256(hostname.casefold().encode()).hexdigest()
         self.minimum_free_bytes = minimum_free_bytes
         self._secure = secure
         self._injected_key = key is not None

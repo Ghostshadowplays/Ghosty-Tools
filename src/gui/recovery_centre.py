@@ -17,6 +17,8 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLa
 from src.core.recovery.integration import get_engine, hardening_profiles, set_approval_handler
 from src.core.recovery.models import capability_guidance
 
+from src.gui.dashboard import DashboardCard, PageHeader
+
 logger = logging.getLogger(__name__)
 
 
@@ -287,19 +289,22 @@ class RecoveryCentre(QWidget):
         super().__init__(controller.window)
         self.controller = controller
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(30, 20, 30, 20)
-        title = QLabel("Recovery Centre")
-        title.setObjectName("PageTitle")
-        layout.addWidget(title)
+        layout.setContentsMargins(28, 20, 28, 20)
+        layout.setSpacing(16)
+        layout.addWidget(PageHeader("Recovery Centre"))
+        history_card = DashboardCard("Recovery history")
         self.health_label = QLabel("Checking recovery records…")
         self.health_label.setWordWrap(True)
-        layout.addWidget(self.health_label)
+        history_card.layout.addWidget(self.health_label)
         self.history = QTreeWidget()
         self.history.setHeaderLabels(["Date / Time", "Transaction", "Action", "Target", "Risk", "Status", "Recovery", "Rollback"])
         self.history.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
         self.history.setMinimumHeight(240)
-        layout.addWidget(self.history, 1)
+        history_card.layout.addWidget(self.history, 1)
         row = QGridLayout()
+        row.setSpacing(8)
+        for column in range(3):
+            row.setColumnStretch(column, 1)
         for index, (label, callback) in enumerate((("Refresh", self.refresh), ("Roll Back", self.rollback),
                 ("View Details", self.details), ("Verify Current State", self.verify),
                 ("Compare / Dry Run", self.assess), ("Export", self.export), ("Delete", self.delete),
@@ -307,9 +312,12 @@ class RecoveryCentre(QWidget):
                 ("Run Health Check", self.health_check), ("Snapshot Inventory", self.inventory),
                 ("Operation Journal", self.journal))):
             button = QPushButton(label)
+            if label in ("Roll Back", "Delete"):
+                button.setObjectName("DangerBtn")
             button.clicked.connect(callback)
             row.addWidget(button, index // 3, index % 3)
-        layout.addLayout(row)
+        history_card.layout.addLayout(row)
+        layout.addWidget(history_card)
         self.profile_box = QComboBox()
         self.profile_box.addItems(hardening_profiles())
         profiles = QGridLayout()
@@ -324,7 +332,9 @@ class RecoveryCentre(QWidget):
         saved = QPushButton("View / Export Recovery Groups")
         saved.clicked.connect(self.saved_groups)
         profiles.addWidget(saved, 2, 0, 1, 2)
-        layout.addLayout(profiles)
+        profile_card = DashboardCard("Security profile tools")
+        profile_card.layout.addLayout(profiles)
+        layout.addWidget(profile_card)
         settings = QGridLayout()
         self.restore_points = QCheckBox("Create Windows Restore Point Before Major Changes")
         settings.addWidget(self.restore_points, 0, 0, 1, 2)
@@ -349,7 +359,9 @@ class RecoveryCentre(QWidget):
         self.save_settings_button.setEnabled(False)
         self.save_settings_button.clicked.connect(self.save_settings)
         settings.addWidget(self.save_settings_button, 5, 0, 1, 2)
-        layout.addLayout(settings)
+        settings_card = DashboardCard("Recovery settings")
+        settings_card.layout.addLayout(settings)
+        layout.addWidget(settings_card)
         mode = QGridLayout()
         for index, (label, callback) in enumerate((("Enable Recovery Safe Mode", self.safe_mode),
                                 ("Validate and Leave Safe Mode", self.leave_safe_mode),
@@ -358,11 +370,14 @@ class RecoveryCentre(QWidget):
             button = QPushButton(label)
             button.clicked.connect(callback)
             mode.addWidget(button, index // 2, index % 2)
-        layout.addLayout(mode)
+        mode_card = DashboardCard("Recovery controls")
+        mode_card.layout.addLayout(mode)
+        layout.addWidget(mode_card)
         self.notice = QLabel("Recovery restores captured configuration. Process/session data and irreversible changes may require manual recovery.")
         self.notice.setWordWrap(True)
         self.notice.setObjectName("MutedText")
-        layout.addWidget(self.notice)
+        mode_card.layout.addWidget(self.notice)
+        layout.addStretch()
 
     def selected(self):
         items = self.history.selectedItems()

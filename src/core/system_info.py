@@ -3,11 +3,11 @@
 from datetime import datetime
 from html import escape
 import json
-import platform
 import socket
 
 import psutil
 from src.core.update_handoff import clean_restart_environment
+from src.utils.helpers import get_cpu_name, get_os_info
 
 
 WINDOWS_QUERY = r"""
@@ -44,8 +44,9 @@ def common_system_details():
         f"{memory.total / 1024**3:.1f} GB total · {memory.available / 1024**3:.1f} GB available",
         f"{psutil.cpu_count(logical=False) or '?'} physical CPU cores · {psutil.cpu_count()} logical processors",
     ]))
+    os_info = get_os_info()
     sections.append(_section("System", [
-        f"{platform.system()} {platform.release()} · {platform.machine()}",
+        f"{os_info['platform']} {os_info['release']} · {os_info['architecture']}",
         f"Computer: {socket.gethostname()}",
         f"Booted: {datetime.fromtimestamp(psutil.boot_time()):%Y-%m-%d %H:%M}",
     ]))
@@ -138,6 +139,6 @@ def windows_system_details(run_command):
     if not data:
         sections.append(_section("Hardware collection", [
             "Detailed CIM information was unavailable. Portable system readings follow.",
-            platform.processor(),
+            get_cpu_name(),
         ]))
     return "".join(sections)

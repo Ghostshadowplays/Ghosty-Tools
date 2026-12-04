@@ -6,12 +6,12 @@ class ThemeManager:
     DEFAULT_THEME = "Ghost Mint"
     DEFAULT_THEMES = {
         "Ghost Mint": {
-            "primary": "#78e6c4",
+            "primary": "#19c37d",
             "secondary": "#93b8f5",
-            "background": "#12151b",
-            "surface": "#1b2028",
-            "text": "#e9edf4",
-            "accent": "#9befd3"
+            "background": "#0a0e0d",
+            "surface": "#111716",
+            "text": "#e8efec",
+            "accent": "#19c37d"
         },
         "Midnight Ind": {
             "primary": "#4158D0",
@@ -109,26 +109,67 @@ class ThemeManager:
                 "custom_colors": self.custom_colors
             }, f)
 
-    def get_theme_colors(self):
+    def get_color_inputs(self):
         colors = self.DEFAULT_THEMES.get(self.current_theme, self.DEFAULT_THEMES[self.DEFAULT_THEME]).copy()
         if self.current_theme == "Custom":
             colors.update(self.custom_colors)
-        sidebar = colors.get("sidebar_background", self._blend(colors["background"], colors["surface"], 0.25))
-        sidebar_text = colors["text"]
-        if abs(QColor(sidebar_text).lightness() - QColor(sidebar).lightness()) < 90:
-            sidebar_text = "#1a1d24" if QColor(sidebar).lightness() > 127 else "#eef2f8"
-        colors.setdefault("sidebar_background", sidebar)
-        colors.setdefault("sidebar_text", sidebar_text)
-        colors.setdefault("sidebar_muted", self._blend(colors["sidebar_text"], sidebar, 0.38))
-        hover = self._blend(colors["surface"], colors["text"], 0.08)
-        if self.current_theme == "Custom" and "sidebar_background" in self.custom_colors:
-            hover = self._blend(sidebar, colors["sidebar_text"], 0.08)
-        colors.setdefault("sidebar_hover", hover)
-        colors.setdefault("sidebar_selected", colors["sidebar_hover"])
-        colors.setdefault("sidebar_selected_text", colors["sidebar_text"])
-        colors.setdefault("sidebar_accent", colors["primary"])
-        colors.setdefault("sidebar_border", self._blend(sidebar, colors["sidebar_text"], 0.15))
         return colors
+
+    def get_theme_colors(self):
+        colors = self.get_color_inputs()
+        factor = max(15, round(self.bg_intensity * 2))
+        sidebar = colors.get("sidebar_background", self._blend(colors["background"], colors["surface"], 0.25))
+        for role, value in (("background", colors["background"]), ("surface", colors["surface"]),
+                            ("sidebar_background", sidebar)):
+            colors[role] = QColor(value).lighter(factor).name()
+        background, surface, sidebar = (colors[key] for key in ("background", "surface", "sidebar_background"))
+        primary = colors["primary"]
+        colors["text"] = self.readable(colors["text"], background)
+        colors["card_text"] = self.readable(colors["text"], surface)
+        colors["muted"] = self.readable(self._blend(colors["text"], background, 0.28), background)
+        colors["card_muted"] = self.readable(self._blend(colors["card_text"], surface, 0.28), surface)
+        colors["border"] = self._blend(surface, colors["card_text"], 0.10)
+        colors["primary_ink"] = max(("#000000", "#ffffff"), key=lambda color: self.contrast(color, primary))
+        colors["accent_text"] = self.readable(primary, surface)
+        colors["hover"] = self._blend(surface, primary, 0.10)
+        colors.setdefault("sidebar_hover", self._blend(sidebar, primary, 0.10))
+        colors.setdefault("sidebar_selected", self._blend(sidebar, primary, 0.16))
+        colors["sidebar_text"] = self.readable(colors.get("sidebar_text", colors["text"]), sidebar)
+        colors["sidebar_muted"] = self.readable(
+            colors.get("sidebar_muted", self._blend(colors["sidebar_text"], sidebar, 0.28)), sidebar)
+        colors["sidebar_selected_text"] = self.readable(
+            colors.get("sidebar_selected_text", colors["sidebar_text"]), colors["sidebar_selected"])
+        colors.setdefault("sidebar_accent", primary)
+        colors.setdefault("sidebar_border", self._blend(sidebar, colors["sidebar_text"], 0.15))
+        for role in ("good", "warning", "problem"):
+            colors[role] = self.status_color(role, surface)
+        return colors
+
+    @staticmethod
+    def contrast(first, second):
+        def luminance(color):
+            channels = QColor(color).getRgbF()[:3]
+            linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in channels]
+            return sum(value * weight for value, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+        dark, light = sorted((luminance(first), luminance(second)))
+        return (light + 0.05) / (dark + 0.05)
+
+    @classmethod
+    def readable(cls, foreground, background):
+        if cls.contrast(foreground, background) >= 4.5:
+            return foreground
+        return max(("#000000", "#ffffff"), key=lambda color: cls.contrast(color, background))
+
+    @classmethod
+    def status_color(cls, role, background):
+        base = {"good": "#19c37d", "warning": "#e2aa39", "problem": "#ef8059"}[role]
+        target = max(("#000000", "#ffffff"), key=lambda color: cls.contrast(color, background))
+        for step in range(21):
+            color = cls._blend(base, target, step / 20)
+            if cls.contrast(color, background) >= 4.5:
+                return color
+        return target
 
     @staticmethod
     def _blend(first, second, weight):
@@ -143,33 +184,110 @@ class ThemeManager:
 
     def get_stylesheet(self):
         colors = self.get_theme_colors()
-        factor = max(0.15, self.bg_intensity / 50.0)
-
-        def adjust(value):
-            return QColor(value).lighter(max(1, round(factor * 100))).name()
-
-        def blend(first, second, weight):
-            first, second = QColor(first), QColor(second)
-            return QColor(*(round(a * (1 - weight) + b * weight)
-                            for a, b in zip(first.getRgb()[:3], second.getRgb()[:3]))).name()
-
-        background = adjust(colors["background"])
-        surface = adjust(colors["surface"])
-        muted = blend(colors["text"], background, 0.38)
-        border = blend(surface, colors["text"], 0.15)
-        hover = blend(surface, colors["text"], 0.08)
-        sidebar = adjust(colors["sidebar_background"])
-        primary_ink = "#11151b" if QColor(colors["primary"]).lightness() > 140 else "#ffffff"
+        background = colors["background"]
+        surface = colors["surface"]
+        sidebar = colors["sidebar_background"]
+        muted = colors["muted"]
+        border = colors["border"]
+        hover = colors["hover"]
+        primary_ink = colors["primary_ink"]
         accent = colors["primary"]
         text = colors["text"]
 
+        system_warning_fill = self._blend(background, self.status_color("warning", background), 0.12)
+        system_warning = self.status_color("warning", system_warning_fill)
+
+        hero_background = surface
+        if self.contrast(surface, "#ffffff") > self.contrast(surface, "#000000"):
+            hero_ink = ("card_text", "card_muted", "accent_text", "good", "warning", "problem")
+            for strength in (0.22, 0.16, 0.12):
+                hero_tint = self._blend(surface, accent, strength)
+                if any(self.contrast(colors[role], hero_tint) < 4.5 for role in hero_ink):
+                    continue
+                hero_background = (
+                    "qradialgradient(cx: 0.08, cy: 0.2, radius: 0.55, fx: 0.08, fy: 0.2, "
+                    f"stop: 0 {hero_tint}, stop: 0.55 {self._blend(surface, hero_tint, 0.38)}, stop: 1 {surface})"
+                )
+                break
+
         return f"""
+            QDialog#UserGuide {{ background: {background}; }}
+            QDialog#UserGuide QTextBrowser {{ font-size: 14px; }}
+            QLabel#AdminNotice, QFrame#DashboardCard QLabel#AdminNotice,
+            QWidget#SystemPage QLabel#SystemAdminNotice {{
+                color: {system_warning}; background: {system_warning_fill};
+                border: 1px solid {system_warning}; border-radius: 8px; padding: 10px 14px;
+            }}
+            QWidget#SystemPage QPushButton#SystemDiskConversion, QPushButton#ProcessTerminate, QPushButton#DangerBtn {{
+                color: {colors["problem"]}; border-color: {colors["problem"]}; font-weight: 600;
+            }}
+            QWidget#SystemPage QPushButton#SystemDiskConversion:hover,
+            QWidget#SystemPage QPushButton#SystemDiskConversion:focus,
+            QPushButton#ProcessTerminate:hover, QPushButton#ProcessTerminate:focus, QPushButton#DangerBtn:hover, QPushButton#DangerBtn:focus {{
+                color: {self.status_color("problem", hover)}; background: {hover};
+                border-color: {colors["card_text"]};
+            }}
+            QWidget#SystemPage QPushButton#SystemDiskConversion:pressed, QPushButton#ProcessTerminate:pressed, QPushButton#DangerBtn:pressed {{
+                color: {self.status_color("problem", border)}; background: {border};
+            }}
+            QPushButton#DangerBtn:disabled {{
+                color: {colors["card_muted"]}; border-color: {border};
+            }}
+            QPushButton#PrimaryBtn:disabled {{
+                color: {colors["card_muted"]}; background: {surface}; border-color: {border};
+            }}
+            QCheckBox {{ spacing: 8px; }}
+            QCheckBox::indicator, QTreeWidget::indicator {{
+                width: 14px; height: 14px; border: 1px solid {colors["card_muted"]};
+                border-radius: 3px; background: {surface};
+            }}
+            QCheckBox::indicator:checked, QTreeWidget::indicator:checked {{
+                background: {accent}; border-color: {accent};
+            }}
+            QCheckBox::indicator:indeterminate, QTreeWidget::indicator:indeterminate {{
+                border: 2px solid {accent}; background: {hover};
+            }}
+            QCheckBox::indicator:hover, QTreeWidget::indicator:hover {{
+                border-color: {colors["card_text"]};
+            }}
+            QCheckBox::indicator:disabled, QTreeWidget::indicator:disabled {{
+                border-color: {border};
+            }}
+            QLabel#WarningText {{ color: {colors["warning"]}; font-weight: 600; }}
+            QLabel#GoodText {{ color: {colors["good"]}; font-weight: 600; }}
+            QLabel#ProblemText {{ color: {colors["problem"]}; font-weight: 600; }}
+            QLabel#SensorOutput, QTextEdit#LogText, QLineEdit#PasswordOutput {{
+                font-family: "Consolas", "Menlo", monospace;
+            }}
+            QTextEdit#LogText, QLineEdit#PasswordOutput {{ color: {text}; }}
+            QFrame#DashboardCard QCheckBox {{ color: {colors["card_text"]}; }}
+            QFrame#ExeDropZone {{
+                border: 1px dashed {border}; border-radius: 8px; background: {surface};
+            }}
+            QFrame#ExeDropZone[dragActive="true"] {{ border-color: {accent}; background: {hover}; }}
+            QFrame#DashboardHero QLabel, QFrame#DashboardCard QLabel, QFrame#MonitorCard QLabel {{
+                color: {colors["card_text"]};
+            }}
+            QFrame#DashboardHero QLabel#MutedText, QFrame#DashboardCard QLabel#MutedText,
+            QFrame#DashboardCard QLabel#SectionTitle, QFrame#MonitorCard QLabel#SectionTitle,
+            QFrame#MonitorCard QLabel#MutedText, QFrame#DashboardHero QLabel#SectionTitle {{
+                color: {colors["card_muted"]};
+            }}
+            QFrame#AttentionRow {{
+                border: 1px solid {border}; border-radius: 8px;
+            }}
+            QLabel#AttentionTitle, QLabel#PulseStatus {{ font-weight: 700; }}
+            QLabel#PulseStatus[role="good"] {{ color: {colors["good"]}; }}
+            QLabel#PulseStatus[role="warning"] {{ color: {colors["warning"]}; }}
+            QLabel#PulseStatus[role="problem"] {{ color: {colors["problem"]}; }}
+            QPushButton#ElevateButton {{ background: {colors["good"]}; color: {self.readable("#000000", colors["good"])}; }}
+            QPushButton#ElevateButton:hover {{ border-color: {text}; }}
             QMainWindow, QDialog {{
                 background: {background}; color: {text};
             }}
             QWidget {{
                 background: transparent; color: {text};
-                font-family: 'Segoe UI'; font-size: 12px;
+                font-family: "Inter", "Segoe UI"; font-size: 13px;
             }}
             QWidget#RightPanel {{ background: {background}; }}
             QFrame#AppearanceOverlay {{
@@ -197,35 +315,36 @@ class ThemeManager:
             }}
             QLabel#BrandName {{ font-size: 21px; font-weight: 700; letter-spacing: 1px; }}
             QLabel#BrandTagline, QLabel#SectionTitle, QLabel#NavSection {{
-                color: {muted}; font-size: 10px; font-weight: 600; letter-spacing: 1.5px;
+                color: {muted}; font-size: 11px; font-weight: 600; letter-spacing: 1.5px;
             }}
             QLabel#NavSection {{ padding: 18px 12px 5px 12px; }}
-            QLabel#MutedText {{ color: {muted}; font-size: 11px; }}
+            QLabel#MutedText {{ color: {muted}; font-size: 13px; }}
             QLabel#PageTitle {{ font-size: 26px; font-weight: 600; }}
             QLabel#Breadcrumb {{ color: {muted}; font-size: 11px; letter-spacing: 1px; }}
             QLabel#WorkspaceTitle {{ font-size: 14px; font-weight: 600; }}
-            QLabel#HeroEyebrow {{ color: {accent}; font-size: 10px; font-weight: 600; letter-spacing: 2px; }}
-            QLabel#HeroTitle {{ font-size: 32px; font-weight: 600; }}
-            QLabel#MetricValue {{ font-size: 32px; font-weight: 600; }}
+            QLabel#HeroEyebrow {{ color: {colors["accent_text"]}; font-size: 11px; font-weight: 600; letter-spacing: 2px; }}
+            QLabel#HeroTitle {{ font-family: "Space Grotesk", "Inter", "Segoe UI"; font-size: 26px; font-weight: 700; }}
+            QLabel#MetricValue {{ font-family: "Space Grotesk", "Inter", "Segoe UI"; font-size: 26px; font-weight: 700; }}
             QFrame#DashboardHero {{
-                background: {surface}; border: 1px solid {border};
-                border-top: 2px solid {accent}; border-radius: 12px;
+                background: {hero_background}; border: 1px solid {border};
+                border-radius: 14px;
             }}
             QFrame#DashboardCard, QFrame#MonitorCard {{
-                background: {surface}; border: 1px solid {border}; border-radius: 10px;
+                background: {surface}; border: 1px solid {border}; border-radius: 14px;
             }}
             QPushButton {{
                 background: {surface}; border: 1px solid {border}; border-radius: 7px;
-                padding: 8px 14px; color: {text}; min-height: 16px;
+                padding: 8px 14px; color: {colors["card_text"]}; min-height: 16px;
             }}
-            QPushButton:hover {{ background: {hover}; border-color: {accent}; }}
+            QPushButton:hover {{ background: {hover}; border-color: {accent}; color: {self.readable(colors["card_text"], hover)}; }}
             QPushButton:pressed {{ background: {border}; }}
-            QPushButton:disabled {{ color: {muted}; }}
+            QPushButton:disabled {{ color: {colors["card_muted"]}; }}
             QPushButton:focus {{ border: 1px solid {accent}; }}
             QPushButton#PrimaryBtn {{
                 background: {accent}; color: {primary_ink}; border-color: {accent}; font-weight: 600;
             }}
-            QPushButton#PrimaryBtn:hover {{ background: {colors['accent']}; }}
+            QPushButton#PrimaryBtn:hover {{ background: {accent}; color: {primary_ink}; }}
+            QPushButton#PrimaryBtn:focus {{ border: 2px solid {primary_ink}; }}
             QPushButton#AppearanceMode:checked {{
                 background: {hover}; border: 2px solid {accent}; color: {text};
             }}
@@ -261,24 +380,34 @@ class ThemeManager:
                 font-family: 'Consolas', 'Menlo', monospace; font-size: 11px;
             }}
             QPushButton#LogToggle {{ background: transparent; border: none; text-align: left; padding: 4px 8px; }}
+            QFrame#DashboardHero QPushButton#LinkButton {{
+                color: {colors["accent_text"]}; background: transparent; border: none;
+                text-align: left; padding: 2px 0; text-decoration: underline;
+            }}
             QPushButton#QuickAction {{ text-align: left; background: transparent; border-color: {border}; }}
             QSplitter::handle {{ background: {border}; }}
             QSplitter::handle:hover {{ background: {accent}; }}
             QScrollArea, QScrollArea > QWidget > QWidget {{ border: none; background: transparent; }}
             QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {{
                 background: {background}; border: 1px solid {border}; border-radius: 6px;
-                padding: 7px; color: {text}; selection-background-color: {accent};
+                padding: 7px; color: {text}; selection-background-color: {accent}; selection-color: {primary_ink};
             }}
-            QComboBox QAbstractItemView {{ background: {surface}; color: {text}; selection-background-color: {hover}; }}
+            QComboBox QAbstractItemView {{
+                background: {surface}; color: {colors["card_text"]};
+                selection-background-color: {hover}; selection-color: {self.readable(colors["card_text"], hover)};
+            }}
+            QTreeWidget#ProcessList {{ color: {colors["card_text"]}; }}
+            QTreeWidget#ProcessList::item:selected {{ color: {self.readable(colors["card_text"], hover)}; }}
+            QTreeWidget#ProcessList QHeaderView::section {{ color: {colors["card_muted"]}; }}
             QTreeWidget, QListWidget {{
-                background: {surface}; border: 1px solid {border}; border-radius: 8px; color: {text};
+                background: {surface}; border: 1px solid {border}; border-radius: 8px; color: {colors["card_text"]};
             }}
             QTreeWidget::item, QListWidget::item {{ padding: 8px; border-bottom: 1px solid {border}; }}
             QTreeWidget::item:selected, QListWidget::item:selected {{
-                background: {hover}; color: {text};
+                background: {hover}; color: {self.readable(colors["card_text"], hover)};
             }}
             QHeaderView::section {{
-                background: {surface}; color: {muted}; padding: 8px;
+                background: {surface}; color: {colors["card_muted"]}; padding: 8px;
                 border: none; border-bottom: 1px solid {border}; font-weight: 600;
             }}
             QTabWidget::pane {{ background: {surface}; border: 1px solid {border}; border-radius: 8px; }}
@@ -299,5 +428,5 @@ class ThemeManager:
             QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
             QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
             QFrame#NotificationBanner {{ background: {hover}; border-bottom: 1px solid {border}; }}
-            QToolTip {{ background: {surface}; color: {text}; border: 1px solid {border}; padding: 6px; }}
+            QToolTip {{ background: {surface}; color: {colors["card_text"]}; border: 1px solid {border}; padding: 6px; }}
         """

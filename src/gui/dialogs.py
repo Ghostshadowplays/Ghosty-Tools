@@ -330,6 +330,9 @@ class AppearanceDialog(QFrame):
         presets_label = QLabel("PRESETS")
         presets_label.setObjectName("SectionTitle")
         layout.addWidget(presets_label)
+        reset_button = QPushButton("Reset to preset")
+        reset_button.clicked.connect(self._reset_to_preset)
+        layout.addWidget(reset_button)
 
         presets_grid = QGridLayout()
         presets_grid.setSpacing(12)
@@ -341,6 +344,7 @@ class AppearanceDialog(QFrame):
             presets_grid.addWidget(btn, i // 2, i % 2)
         
         layout.addLayout(presets_grid)
+
 
         # Background Slider
         bg_label = QLabel("BACKGROUND BRIGHTNESS")
@@ -367,7 +371,7 @@ class AppearanceDialog(QFrame):
         cs_label.setObjectName("SectionTitle")
         cs_layout.addWidget(cs_label)
 
-        help_label = QLabel("Choose the workspace, cards, text and sidebar colours separately.")
+        help_label = QLabel("Choose the workspace, cards, text and sidebar colours separately. Text adjusts automatically when a colour combination has low contrast.")
         help_label.setObjectName("MutedText")
         help_label.setWordWrap(True)
         cs_layout.addWidget(help_label)
@@ -436,8 +440,7 @@ class AppearanceDialog(QFrame):
         """Keep the chosen palette as the starting point for custom colours."""
         # Seed custom_colors from the current theme if not already set
         if not self.tm.custom_colors:
-            self.tm.custom_colors = {key: value for key, value in self.tm.get_theme_colors().items()
-                                     if not key.startswith("sidebar_")}
+            self.tm.custom_colors = {key: value for key, value in self.tm.get_color_inputs().items()}
         self.tm.set_theme("Custom")
         self._custom_section.setVisible(True)
         self.theme_changed.emit()
@@ -450,12 +453,12 @@ class AppearanceDialog(QFrame):
         """Apply one colour without replacing the rest of the custom palette."""
         from PyQt6.QtWidgets import QColorDialog
         current = self.tm.get_theme_colors()
-        color = QColorDialog.getColor(QColor(current[key]), self, f"Choose {title}")
+        color = QColorDialog.getColor(QColor(self.tm.get_color_inputs().get(key, current[key])), self, f"Choose {title}")
         if not color.isValid():
             return
         hex_color = color.name()
         if self.tm.current_theme != "Custom":
-            self.tm.custom_colors = {name: value for name, value in current.items() if not name.startswith("sidebar_")}
+            self.tm.custom_colors = self.tm.get_color_inputs()
         self.tm.custom_colors[key] = hex_color
         if key == "primary":
             self.tm.custom_colors["accent"] = hex_color
@@ -475,6 +478,13 @@ class AppearanceDialog(QFrame):
         self.tm.save_settings()
         self.theme_changed.emit()
         self.update_style()
+
+    def _reset_to_preset(self):
+        name = self.tm.current_theme
+        self.tm.custom_colors = {}
+        self.tm.bg_intensity = 50
+        self.bg_slider.setValue(50)
+        self.apply_preset(name if name in ThemeManager.DEFAULT_THEMES else ThemeManager.DEFAULT_THEME)
 
     def create_preset_button(self, name):
         colors = ThemeManager.DEFAULT_THEMES[name]

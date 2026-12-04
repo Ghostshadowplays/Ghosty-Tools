@@ -1,4 +1,4 @@
-"""Maintenance window, lore panel and Network Guardian window (offscreen, no system changes)."""
+"""Maintenance and Network Guardian window (offscreen, no system changes)."""
 
 import os
 import unittest
@@ -36,6 +36,60 @@ class MaintenanceWindowTests(unittest.TestCase):
         self.window = MaintenanceWindow(self.main, windows_plan("C"))
         self.addCleanup(self.window.deleteLater)
 
+    def test_mascot_artwork_tracks_the_local_holiday_window(self):
+        from datetime import date
+        from unittest.mock import patch
+
+        mascot = self.window.mascot
+        standard = "Neon_ghost_mascot.png"
+        easter = "Neon_Easter_Ghost_Mascot.png"
+        halloween = "Neon_Halloween_Ghost_Mascot.png"
+        santa = "Neon_Santa_Ghost Mascot.png"
+        cases = (
+            (date(2026, 10, 24), standard), (date(2026, 10, 25), halloween),
+            (date(2026, 10, 31), halloween), (date(2026, 11, 1), standard),
+            (date(2026, 12, 25), santa), (date(2026, 12, 26), standard),
+            (date(2027, 3, 25), standard), (date(2027, 3, 26), easter),
+            (date(2027, 3, 29), easter), (date(2027, 3, 30), standard),
+            (date(2028, 4, 14), easter), (date(2028, 4, 18), standard),
+        )
+        with patch("src.gui.dashboard.date", wraps=date) as local_date:
+            for day, expected in cases:
+                with self.subTest(day=day):
+                    local_date.today.return_value = day
+                    mascot._season_timer.timeout.emit()
+                    self.assertEqual(mascot._artwork_name, expected)
+                    self.assertFalse(mascot.pixmap().isNull())
+
+    def test_regional_mascots_follow_country_and_date(self):
+        from datetime import date
+        from unittest.mock import patch
+
+        mascot = self.window.mascot
+        standard = "Neon_ghost_mascot.png"
+        bonfire = "Neon_Bonfire_Ghost_Mascot.png"
+        thanksgiving = "Neon_Thanksgiving_Ghost_Mascot.png"
+        new_year = "Neon_New_Year_Ghost_Mascot.png"
+        cases = (
+            (date(2026, 11, 4), "GB", standard), (date(2026, 11, 5), "GB", bonfire),
+            (date(2026, 11, 6), "GB", standard), (date(2026, 11, 5), "US", standard),
+            (date(2026, 11, 25), "US", standard), (date(2026, 11, 26), "US", thanksgiving),
+            (date(2026, 11, 29), "US", thanksgiving), (date(2026, 11, 30), "US", standard),
+            (date(2026, 11, 26), "GB", standard), (date(2026, 11, 26), "", standard),
+            (date(2027, 11, 25), "US", thanksgiving),
+            (date(2026, 12, 30), "GB", standard), (date(2026, 12, 31), "GB", new_year),
+            (date(2027, 1, 1), "", new_year), (date(2027, 1, 2), "US", standard),
+        )
+        with patch("src.gui.dashboard.date", wraps=date) as local_date, \
+             patch("src.gui.dashboard._mascot_region") as local_region:
+            for day, region, expected in cases:
+                with self.subTest(day=day, region=region):
+                    local_date.today.return_value = day
+                    local_region.return_value = region
+                    mascot._season_timer.timeout.emit()
+                    self.assertEqual(mascot._artwork_name, expected)
+                    self.assertFalse(mascot.pixmap().isNull())
+
     def test_plan_page_defaults_and_branding(self):
         options = self.window.selected_options()
         self.assertTrue(options["recovery_health"])
@@ -43,8 +97,7 @@ class MaintenanceWindowTests(unittest.TestCase):
         self.assertFalse(options["network_reset"])
         self.assertFalse(options["stale_uninstall"])
         self.assertEqual(self.window.stack.currentIndex(), 0)
-        self.assertIn("#C586F0", self.window.styleSheet())
-        self.assertIn("#00C8FF", self.window.styleSheet())
+        self.assertIn(self.window.colors["surface"], self.window.styleSheet())
 
     def test_full_run_reports_real_progress_and_completion(self):
         from src.core.workers import MaintenanceWorker
@@ -62,7 +115,7 @@ class MaintenanceWindowTests(unittest.TestCase):
         text = self.window.summary_text.toPlainText()
         self.assertIn("Completed with warnings", text)  # step b is unverified, so not a full success
         self.assertIn("Repair B: not verified", text)
-        self.assertIn("THE WIZARD HAS FINISHED HIS WORK!", self.window.done_heading.text())
+        self.assertIn("Maintenance results", self.window.done_heading.text())
         self.assertIn("Maintenance started", self.window.log.toPlainText())
 
     def test_do_not_interrupt_warning_follows_state(self):
@@ -76,7 +129,7 @@ class MaintenanceWindowTests(unittest.TestCase):
         self.assertEqual(self.window.warning_banner.property("state"), "running")
         self.assertIn("Do not turn off", self.window.warning_label.text())
         self.assertEqual(self.window.warning_label.text(), WARNING_RUNNING)
-        self.assertIn("is at work", self.window.hero_title.text())
+        self.assertEqual("Running", self.window.header_status.text())
         self.window.on_summary({"outcome": "Successfully completed", "counts": {}, "results": [],
                                 "restart_recommended": True})
         self.assertEqual(self.window.warning_banner.property("state"), "done")
@@ -99,37 +152,33 @@ class MaintenanceWindowTests(unittest.TestCase):
         worker = MagicMock()
         self.window.attach(worker, steps)
         self.window.on_step_started({"id": "a", "title": "Check A", "phase": "Phase", "category": "check"})
-        self.assertEqual(self.window.count_values["current"].text(), "Check A")
+        self.assertEqual(self.window.current_label.text(), "Check A")
         self.window.on_progress(1, 2)
-        self.assertEqual(self.window.count_values["done"].text(), "1 / 2")
-        self.assertEqual(self.window.count_values["pending"].text(), "0")
+        self.assertEqual(self.window.counts_label.text(), "1 of 2 steps")
         self.assertFalse(self.window.mascot.pixmap().isNull())
         self.window.running = False
 
-    def test_spinner_and_log_highlight_follow_the_running_step(self):
+    def test_checklist_and_log_highlight_follow_the_running_step(self):
         steps = [Step("a", "Phase", "Check A", "peering", READ_ONLY, "check", [Command("a", ["a"])], kind="check")]
         self.window.attach(MagicMock(), steps)
-        self.assertFalse(self.window.spinner.is_spinning())
+        self.assertIn("Pending", self.window.step_items["a"][0].text())
         self.window.on_step_started({"id": "a", "title": "Check A", "phase": "Phase", "category": "check"})
-        self.assertTrue(self.window.spinner.is_spinning())
+        self.assertIn("Running", self.window.step_items["a"][0].text())
         selections = self.window.log.extraSelections()
         self.assertEqual(len(selections), 1)
         self.assertIn("Check A...", selections[0].cursor.selectedText())
         self.window.on_step_finished({"id": "a", "title": "Check A", "status": "Succeeded", "detail": "ok"})
-        self.assertFalse(self.window.spinner.is_spinning())
+        self.assertIn("Succeeded", self.window.step_items["a"][0].text())
         self.assertEqual(self.window.log.extraSelections(), [])
         self.assertIn("Check A: Succeeded", self.window.log.toPlainText())
         self.window.running = False
 
     def test_frameless_full_screen_window_with_working_controls(self):
         from PyQt6.QtCore import Qt as QtNS
-        from PyQt6.QtWidgets import QLabel
         self.assertTrue(self.window.windowFlags() & QtNS.WindowType.FramelessWindowHint)
         self.assertTrue(self.window.windowState() & QtNS.WindowState.WindowFullScreen)
-        # The mascot artwork appears exactly once (the large one on the left).
-        big = [label for label in self.window.findChildren(QLabel)
-               if label.pixmap() is not None and not label.pixmap().isNull() and label.pixmap().height() > 150]
-        self.assertEqual(big, [self.window.mascot])
+        pixmap = self.window.mascot.pixmap()
+        self.assertEqual(max(pixmap.width(), pixmap.height()), 96)
         self.window.show()
         self.window.fullscreen_button.click()
         self.assertFalse(self.window.isFullScreen())
@@ -138,45 +187,20 @@ class MaintenanceWindowTests(unittest.TestCase):
         self.window.close_button.click()
         self.assertFalse(self.window.isVisible())
 
-    def test_neon_wave_backdrop_is_cached_per_size(self):
-        from src.gui.maintenance_window import paint_neon_waves
-        pixmap = paint_neon_waves(320, 200)
-        self.assertEqual((pixmap.width(), pixmap.height()), (320, 200))
-        from PyQt6.QtCore import Qt as QtNS
-        self.window.setWindowState(QtNS.WindowState.WindowNoState)
-        self.window.resize(1000, 700)
+    def test_progress_shows_wrapping_steps_alongside_activity(self):
+        title = "A long maintenance operation title that needs to wrap at smaller window sizes"
+        steps = [Step("a", "Phase", title, "", READ_ONLY, "check")]
+        self.window.attach(MagicMock(), steps)
         self.window.show()
         self.app.processEvents()
-        self.window.grab()
-        self.assertEqual(self.window._backdrop_size, (self.window.width(), self.window.height()))
-        self.window.close()
-
-    def test_layout_scales_with_the_reference_proportions(self):
-        from PyQt6.QtCore import Qt as QtNS
-        self.window.setWindowState(QtNS.WindowState.WindowNoState)
-        self.window.show()
-        self.window.resize(1366, 766)
-        self.app.processEvents()
-        self.assertEqual(self.window._header_frame.height(), 77)
-        self.assertEqual(self.window.lore.height(), 188)
-        self.window.resize(1366 * 2, 766 * 2)
-        self.app.processEvents()
-        self.assertEqual(self.window._header_frame.height(), 154)
-        self.assertEqual(self.window.lore.height(), 376)
-        self.window.close()
-
-    def test_steps_view_swaps_with_the_log(self):
-        self.window.show()
-        self.window.steps_toggle.setChecked(True)
+        label, _ = self.window.step_items["a"]
+        self.assertIn(title, label.text())
+        self.assertTrue(label.wordWrap())
         self.assertTrue(self.window.steps_tree.isVisible())
-        self.assertFalse(self.window.log.isVisible())
-        self.window.steps_toggle.setChecked(False)
-        self.assertFalse(self.window.steps_tree.isVisible())
         self.assertTrue(self.window.log.isVisible())
+        self.assertTrue(self.window.stop_button.isVisible())
+        self.window.running = False
         self.window.close()
-
-    def test_lore_tag_shows_story_heading(self):
-        self.assertEqual(self.window.lore.tag.text(), "THE STORY BEHIND GHOSTYWARE")
 
     def test_keep_awake_is_a_no_op_off_windows(self):
         import sys
@@ -203,44 +227,6 @@ class MaintenanceWindowTests(unittest.TestCase):
         self.assertTrue(self.window.running)
         self.main.log_signal.emit.assert_called()
         self.window.running = False
-
-
-class LorePanelTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
-    def test_entries_and_reduced_motion_navigation(self):
-        from src.gui.maintenance_window import LORE, LorePanel
-        self.assertEqual(len(LORE), 5)
-        self.assertEqual(LORE[0][1], "A project built differently.")
-        panel = LorePanel(reduced_motion=True)
-        panel.navigate(1)
-        self.assertEqual(panel.title.text(), "Technology should work for you.")
-        panel.navigate(-2)
-        self.assertEqual(panel.title.text(), "Building something that lasts.")
-        panel.stop()
-
-    def test_fade_sequence_title_and_body_change_together(self):
-        from src.gui.maintenance_window import LorePanel
-        panel = LorePanel()
-        panel.navigate(1, automatic=True)
-        self.assertEqual(panel.animation.endValue(), 0.0)
-        self.assertEqual(panel.animation.duration(), 1000)
-        panel.animation.stop()
-        panel._animation_finished()           # fade-out finished: swap text, pause
-        self.assertEqual(panel.title.text(), "Technology should work for you.")
-        self.assertIn("empower", panel.body.text())
-        self.assertTrue(panel.pause_timer.isActive())
-        self.assertEqual(panel.pause_timer.interval(), 300)
-        panel.pause_timer.stop()
-        panel._fade_in()
-        self.assertEqual(panel.animation.endValue(), 1.0)
-        panel.animation.stop()
-        panel._animation_finished()           # fade-in finished: reading time
-        self.assertTrue(panel.rotate_timer.isActive())
-        self.assertGreaterEqual(panel.rotate_timer.interval(), 8000)
-        panel.stop()
 
 
 class NetworkGuardianWindowTests(unittest.TestCase):

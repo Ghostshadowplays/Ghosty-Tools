@@ -42,7 +42,26 @@ def get_logs_dir():
     return logs_dir
 
 def get_os_info():
-    """Return a dictionary with OS information"""
+    """Return OS information without launching a version probe on Windows."""
+    if sys.platform == "win32":
+        windows = sys.getwindowsversion()
+        major, minor, build = windows.platform_version or windows[:3]
+        if windows.product_type != 1:
+            release = "Server"
+        elif major == 10:
+            release = "11" if build >= 22000 else "10"
+        else:
+            release = {(6, 0): "Vista", (6, 1): "7", (6, 2): "8", (6, 3): "8.1"}.get(
+                (major, minor), str(major)
+            )
+        return {
+            "os": sys.platform,
+            "platform": "Windows",
+            "release": release,
+            "version": f"{major}.{minor}.{build}",
+            "architecture": os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE", ""),
+        }
+
     import platform
     return {
         "os": sys.platform,
@@ -51,6 +70,21 @@ def get_os_info():
         "version": platform.version(),
         "architecture": platform.machine()
     }
+
+def get_cpu_name():
+    """Read the Windows processor name locally, with a portable fallback elsewhere."""
+    if sys.platform == "win32":
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                return winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+        except OSError:
+            return os.environ.get("PROCESSOR_IDENTIFIER", "")
+
+    import platform
+    return platform.processor()
+
 
 def is_admin():
     """Check if the script is running with administrator/root privileges"""
