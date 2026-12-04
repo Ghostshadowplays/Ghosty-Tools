@@ -549,7 +549,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_new_theme_default_and_saved_custom_colours(self):
         settings = Path(self.temp.name) / "theme-test.json"
         manager = ThemeManager(str(settings))
-        self.assertEqual(manager.current_theme, "Ghost Mint")
+        self.assertEqual(manager.current_theme, "Ghosty Neon")
         settings.write_text(json.dumps({
             "current_theme": "Custom", "bg_intensity": 63,
             "custom_colors": {"primary": "#780099"},

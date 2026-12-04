@@ -61,7 +61,7 @@ from src.core.diagnostics import Diagnostics
 from src.core.gpu_telemetry import GpuSampler, percentage
 from src.gui.dialogs import MasterPasswordDialog, HostsEditorDialog, AppearanceDialog, UpdateDialog, TidyDesktopDialog, GameCompatibilityDialog
 from src.gui.dashboard import (DashboardPage, DashboardCard, PageHeader, NavButton, NotificationBanner, WorkspaceStack,
-                               GuideBanner, ToggleSwitch, format_rate)
+                               GuideBanner, ToggleSwitch, BackdropWidget, format_rate)
 from src.gui.guides import guide_for
 from src.gui.icons import tool_icon
 from src.core.release_notes import bundled_release_notes, notes_revision
@@ -309,8 +309,11 @@ class GhostyTool(QMainWindow):
         style = self.theme_manager.style_settings()
         if hasattr(self, "dashboard"):
             self.dashboard.apply_theme(colors, style)
+        if hasattr(self, "backdrop"):
+            self.backdrop.set_backdrop(bool(style.get("neon")), colors["primary"], colors["secondary"],
+                                       colors["background"])
         track = QColor(colors["surface"]).lighter(170).name()
-        for switch in (getattr(self, "guide_switch", None), getattr(self, "_s_guide_mode", None)):
+        for switch in (getattr(self, "_s_guide_mode", None),):
             if switch is not None:
                 switch.set_colors(accent, track)
         self._sync_style_controls()
@@ -320,7 +323,6 @@ class GhostyTool(QMainWindow):
             logo_path = os.path.join(self.project_root, "images", "logo.png")
             brand_icon = QIcon(logo_path) if os.path.isfile(logo_path) else tool_icon("ghost", accent, 48)
             self.brand_mark.setPixmap(brand_icon.pixmap(48, 48))
-            self.appearance_btn.setIcon(tool_icon("Customization", colors["sidebar_accent"], 18))
             self.log_toggle.setIcon(tool_icon("Events", accent, 16))
         if hasattr(self, 'appearance_dialog'):
             self.appearance_dialog.update_style()
@@ -330,14 +332,13 @@ class GhostyTool(QMainWindow):
 
     # ── Theme style and Guide mode ───────────────────────────────────────
     def set_design_style(self, style_name):
-        """Switch between the Ghosty, Professional and Hacker styles (colours follow)."""
-        if style_name == self.theme_manager.style and self.theme_manager.current_theme == \
-                ThemeManager.STYLES.get(style_name, {}).get("palette"):
+        """Switch the UI style (Ghosty or Professional). The colour theme stays as chosen."""
+        if style_name == self.theme_manager.style:
             self._sync_style_controls()
             return
         if self.theme_manager.set_style(style_name):
             self.apply_current_theme()
-            self.log_signal.emit(f"Theme style set to {ThemeManager.STYLES[style_name]['label']}", "info")
+            self.log_signal.emit(f"UI style set to {ThemeManager.STYLES[style_name]['label']}", "info")
 
     def _sync_style_controls(self):
         style = self.theme_manager.style
@@ -353,7 +354,7 @@ class GhostyTool(QMainWindow):
         enabled = bool(enabled)
         self._app_settings["guide_mode"] = enabled
         self._save_json(self.settings_path, self._app_settings)
-        for switch in (getattr(self, "guide_switch", None), getattr(self, "_s_guide_mode", None)):
+        for switch in (getattr(self, "_s_guide_mode", None),):
             if switch is not None and switch.isChecked() != enabled:
                 blocked = switch.blockSignals(True)
                 switch.setChecked(enabled)
@@ -394,7 +395,8 @@ class GhostyTool(QMainWindow):
             self.content_scroll.ensureWidgetVisible(self.appearance_card, 0, 0)
 
     def init_ui(self):
-        central_widget = QWidget()
+        central_widget = BackdropWidget()
+        self.backdrop = central_widget
         self.setCentralWidget(central_widget)
         outer_layout = QHBoxLayout(central_widget)
         outer_layout.setContentsMargins(0, 0, 0, 0)
@@ -504,11 +506,6 @@ class GhostyTool(QMainWindow):
         self.tool_search.returnPressed.connect(self._open_first_search_result)
         self._filter_navigation("")
 
-        self.appearance_btn = QPushButton("Themes && appearance")
-        self.appearance_btn.setToolTip("All theme and colour options, in Settings")
-        self.appearance_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.appearance_btn.clicked.connect(self.open_appearance_settings)
-        self.sidebar_outer_layout.addWidget(self.appearance_btn)
         from src.core.update_manager import CURRENT_VERSION
         version_label = QLabel(f"GHOSTY TOOLS  ·  {CURRENT_VERSION}")
         version_label.setObjectName("BrandTagline")
@@ -523,47 +520,16 @@ class GhostyTool(QMainWindow):
         self.right_layout.setSpacing(0)
         self.header_frame = QFrame()
         self.header_frame.setObjectName("HeaderFrame")
-        self.header_frame.setFixedHeight(52)
+        self.header_frame.setFixedHeight(46)
         self.header_layout = QHBoxLayout(self.header_frame)
         self.header_layout.setContentsMargins(28, 0, 28, 0)
         title_stack = QVBoxLayout()
-        title_stack.setSpacing(1)
-        import socket as _socket
-        try:
-            machine = _socket.gethostname() or "This PC"
-        except Exception:
-            machine = "This PC"
-        breadcrumb = QLabel(machine.upper())
-        breadcrumb.setObjectName("Breadcrumb")
-        breadcrumb.setToolTip("This computer's name")
-        title_stack.addWidget(breadcrumb)
+        title_stack.setSpacing(0)
         self.page_title = QLabel("Dashboard")
         self.page_title.setObjectName("WorkspaceTitle")
         title_stack.addWidget(self.page_title)
         self.header_layout.addLayout(title_stack)
         self.header_layout.addStretch()
-        self.readout_cpu = QLabel("CPU   —")
-        self.readout_ram = QLabel("RAM   —")
-        self.readout_net = QLabel("NET —")
-        self.readout_uptime = QLabel("UP —")
-        for chip, tip in ((self.readout_cpu, "Processor load, live"), (self.readout_ram, "Memory in use, live"),
-                          (self.readout_net, "Network download and upload, live"),
-                          (self.readout_uptime, "Time since Windows last started")):
-            chip.setObjectName("ReadoutChip")
-            chip.setToolTip(tip)
-            chip.setFixedHeight(26)
-            self.header_layout.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.header_layout.addSpacing(10)
-        guide_caption = QLabel("Guide mode")
-        guide_caption.setObjectName("MutedText")
-        guide_caption.setToolTip("Turn on to see what each page does and how to use it.")
-        self.header_layout.addWidget(guide_caption)
-        self.guide_switch = ToggleSwitch("Guide mode")
-        self.guide_switch.setToolTip("Turn on to see what each page does and how to use it.")
-        self.guide_switch.setChecked(bool(self._app_settings.get("guide_mode", True)))
-        self.guide_switch.toggled.connect(self.set_guide_mode)
-        self.header_layout.addWidget(self.guide_switch)
-        self.header_layout.addSpacing(10)
         self.admin_label = QLabel()
         self.update_admin_status_ui()
         self.header_layout.addWidget(self.admin_label)
@@ -613,6 +579,25 @@ class GhostyTool(QMainWindow):
         self.log_toggle.toggled.connect(self.terminal_container.setVisible)
         footer_layout.addWidget(self.log_toggle)
         footer_layout.addStretch()
+        # Live readouts live quietly in the status bar, out of the way of the page.
+        import socket as _socket
+        try:
+            machine = _socket.gethostname() or "This PC"
+        except Exception:
+            machine = "This PC"
+        self.readout_machine = QLabel(machine)
+        self.readout_cpu = QLabel("CPU —")
+        self.readout_ram = QLabel("RAM —")
+        self.readout_net = QLabel("NET —")
+        self.readout_uptime = QLabel("UP —")
+        for chip, tip in ((self.readout_machine, "This computer's name"),
+                          (self.readout_cpu, "Processor load, live"), (self.readout_ram, "Memory in use, live"),
+                          (self.readout_net, "Network download and upload, live"),
+                          (self.readout_uptime, "Time since the computer last started")):
+            chip.setObjectName("FooterReadout")
+            chip.setToolTip(tip)
+            footer_layout.addWidget(chip)
+        footer_layout.addSpacing(8)
         self.progress_bar = QProgressBar()
         self.progress_bar.setFixedSize(180, 12)
         self.progress_bar.setTextVisible(True)
@@ -3761,48 +3746,34 @@ class GhostyTool(QMainWindow):
         header = PageHeader("Settings", "App preferences and startup management")
         layout.addWidget(header)
 
-        # ── Appearance: every theme option lives here ─────────────────
+        # ── Appearance: every theme option lives here, and only here ───
         style_card = DashboardCard("APPEARANCE")
         self.appearance_card = style_card
-        style_note = QLabel(
-            "Pick a theme. Each one keeps every tool, the layout and Ghosty branding; "
-            "only the look changes. Fine-tune colours below if you want."
-        )
-        style_note.setObjectName("MutedText")
-        style_note.setWordWrap(True)
-        style_card.layout.addWidget(style_note)
-        tiles = QGridLayout()
-        tiles.setHorizontalSpacing(8)
-        tiles.setVerticalSpacing(8)
+        ui_heading = QLabel("UI STYLE")
+        ui_heading.setObjectName("SectionTitle")
+        style_card.layout.addWidget(ui_heading)
+        ui_note = QLabel("Changes the look of the whole program. Every tool and page stays exactly the same.")
+        ui_note.setObjectName("MutedText")
+        ui_note.setWordWrap(True)
+        style_card.layout.addWidget(ui_note)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(10)
         self._style_choices = {}
-        for position, (name, info) in enumerate(ThemeManager.STYLES.items()):
+        for name, info in ThemeManager.STYLES.items():
             tile = QPushButton()
             tile.setObjectName("ThemeTile")
             tile.setCheckable(True)
-            tile.setFixedHeight(68)
-            tile.setMinimumWidth(140)
+            tile.setMinimumWidth(200)
             tile.setCursor(Qt.CursorShape.PointingHandCursor)
-            tile.setAccessibleName(f"{info['label']} theme")
+            tile.setAccessibleName(f"{info['label']} UI style")
             tile.setToolTip(info["description"])
             tile_layout = QVBoxLayout(tile)
-            tile_layout.setContentsMargins(10, 8, 10, 8)
-            tile_layout.setSpacing(3)
-            palette = ThemeManager.DEFAULT_THEMES[info["palette"]]
-            top_row = QHBoxLayout()
-            top_row.setSpacing(3)
-            for key in ("background", "surface", "primary", "secondary"):
-                swatch = QFrame()
-                swatch.setFixedSize(14, 10)
-                swatch.setStyleSheet(f"background: {palette[key]}; border: 1px solid #55606b; border-radius: 2px;")
-                swatch.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-                top_row.addWidget(swatch)
-            top_row.addSpacing(6)
+            tile_layout.setContentsMargins(12, 8, 12, 8)
+            tile_layout.setSpacing(2)
             title = QLabel(info["label"])
-            title.setStyleSheet("font-weight: 600; background: transparent; border: none;")
+            title.setStyleSheet("font-weight: 700; font-size: 13px; background: transparent; border: none;")
             title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            top_row.addWidget(title)
-            top_row.addStretch()
-            tile_layout.addLayout(top_row)
+            tile_layout.addWidget(title)
             description = QLabel(info["description"])
             description.setObjectName("MutedText")
             description.setStyleSheet("background: transparent; border: none;")
@@ -3811,10 +3782,16 @@ class GhostyTool(QMainWindow):
             tile_layout.addWidget(description)
             tile.clicked.connect(lambda _, style_name=name: self.set_design_style(style_name))
             self._style_choices[name] = tile
-            tiles.addWidget(tile, position // 4, position % 4)
-        for column in range(4):
-            tiles.setColumnStretch(column, 1)
+            tiles.addWidget(tile, 1)
         style_card.layout.addLayout(tiles)
+
+        colour_heading = QLabel("COLOUR THEME")
+        colour_heading.setObjectName("SectionTitle")
+        style_card.layout.addSpacing(6)
+        style_card.layout.addWidget(colour_heading)
+        self.appearance_dialog.setParent(style_card)
+        style_card.layout.addWidget(self.appearance_dialog)
+        self.appearance_dialog.setVisible(True)
 
         options_row = QHBoxLayout()
         options_row.setSpacing(8)
@@ -3824,11 +3801,6 @@ class GhostyTool(QMainWindow):
         options_row.addWidget(self._s_guide_mode)
         options_row.addWidget(QLabel("Guide mode (how-to tips at the top of each page)"))
         options_row.addStretch()
-        self.colour_options_btn = QPushButton("Fine-tune colours")
-        self.colour_options_btn.setCheckable(True)
-        self.colour_options_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.colour_options_btn.setToolTip("Colour presets, background brightness and your own custom colours")
-        options_row.addWidget(self.colour_options_btn)
         self.dark_mode_btn = QPushButton("Windows light / dark")
         self.dark_mode_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.dark_mode_btn.setToolTip("Switches Windows itself between light and dark mode (not just Ghosty)")
@@ -3836,12 +3808,6 @@ class GhostyTool(QMainWindow):
         self.dark_mode_btn.setVisible(sys.platform == "win32")
         options_row.addWidget(self.dark_mode_btn)
         style_card.layout.addLayout(options_row)
-        self.appearance_dialog.setParent(style_card)
-        self.appearance_dialog.setVisible(False)
-        self.colour_options_btn.toggled.connect(self.appearance_dialog.setVisible)
-        self.colour_options_btn.toggled.connect(
-            lambda shown: self.colour_options_btn.setText("Hide colour options" if shown else "Fine-tune colours"))
-        style_card.layout.addWidget(self.appearance_dialog)
         layout.addWidget(style_card)
 
         # ── General preferences ────────────────────────────────────────

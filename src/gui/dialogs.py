@@ -309,7 +309,8 @@ class AppearanceDialog(QFrame):
         layout.setContentsMargins(0, 0, 8, 0)
         layout.setSpacing(10)
 
-        sub_header = QLabel("Colours only: these keep the current theme's shapes and fonts."
+        sub_header = QLabel("Recolours whichever UI style you picked above. Dark and Light pick a ready-made "
+                            "palette; Custom lets you choose every colour yourself."
                             if self.embedded else "Personalize your workspace")
         sub_header.setObjectName("MutedText")
         layout.addWidget(sub_header)
@@ -342,7 +343,7 @@ class AppearanceDialog(QFrame):
         layout.addLayout(type_layout)
 
         # Presets Section
-        presets_label = QLabel("PRESETS")
+        presets_label = QLabel("READY-MADE PALETTES" if self.embedded else "PRESETS")
         presets_label.setObjectName("SectionTitle")
         layout.addWidget(presets_label)
 

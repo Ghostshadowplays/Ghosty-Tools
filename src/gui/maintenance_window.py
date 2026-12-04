@@ -430,7 +430,7 @@ class Spinner(QWidget):
         painter.end()
 
 
-def paint_neon_waves(width, height):
+def paint_neon_waves(width, height, first=None, second=None):
     """Render the premium backdrop to a pixmap: deep black/navy space lit by sharp diagonal
     purple and cyan beams, concentrated lens flares with soft bloom, and faint horizontal streaks.
 
@@ -517,14 +517,24 @@ def paint_neon_waves(width, height):
 
     purple, blue, cyan = QColor("#D61CFF"), QColor("#3d6bff"), QColor(AQUA)
     violet = QColor("#9b30ff")
+    deep_violet, soft_violet = QColor("#7a2cff"), QColor("#8a4dff")
+    blue_a, blue_b, blue_c = QColor("#1f6bff"), QColor("#0a6bff"), QColor("#2f8cff")
+    if first is not None or second is not None:
+        # Recoloured for the main window's colour themes; the maintenance window keeps the defaults.
+        purple = QColor(first or "#D61CFF")
+        cyan = QColor(second or AQUA)
+        violet = QColor(*(round(a * 0.7 + b * 0.3) for a, b in zip(purple.getRgb()[:3], (90, 40, 255))))
+        blue = QColor(*(round(a * 0.6 + b * 0.4) for a, b in zip(cyan.getRgb()[:3], (40, 90, 255))))
+        deep_violet = soft_violet = violet
+        blue_a = blue_b = blue_c = blue
 
     # Vivid bloom, as in the reference: hot magenta around the ghost, electric blue and aqua on
     # the right, magenta under the lore panel.  Strong but soft, so panel text stays readable.
     bloom(w * 0.15, h * 0.40, w * 0.26, purple, 120)      # behind the ghost
     bloom(w * 0.13, h * 0.42, w * 0.12, violet, 90)
-    bloom(w * 0.15, h * 0.60, w * 0.22, QColor("#7a2cff"), 55)  # floor glow under the ghost
-    bloom(w * 0.97, h * 0.10, w * 0.24, QColor("#1f6bff"), 110)
-    bloom(w * 0.99, h * 0.62, w * 0.24, QColor("#0a6bff"), 130)
+    bloom(w * 0.15, h * 0.60, w * 0.22, deep_violet, 55)  # floor glow under the ghost
+    bloom(w * 0.97, h * 0.10, w * 0.24, blue_a, 110)
+    bloom(w * 0.99, h * 0.62, w * 0.24, blue_b, 130)
     bloom(w * 0.99, h * 0.40, w * 0.12, cyan, 60)
     bloom(w * 0.02, h * 0.95, w * 0.20, purple, 80)
     bloom(w * 0.93, h * 0.95, w * 0.20, cyan, 60)
@@ -533,10 +543,10 @@ def paint_neon_waves(width, height):
     # Left edge: purple into violet; right edge: blue into cyan.  Widths vary for depth.
     for y, length, width_px, colour, alpha in ((0.30, 0.26, 7, purple, 170), (0.46, 0.20, 3, violet, 190),
                                                (0.60, 0.32, 12, violet, 130), (0.74, 0.18, 2, purple, 210),
-                                               (0.88, 0.27, 5, QColor("#8a4dff"), 170), (1.00, 0.33, 9, purple, 140)):
+                                               (0.88, 0.27, 5, soft_violet, 170), (1.00, 0.33, 9, purple, 140)):
         beam(0.0, h * y, w * length, width_px, colour, alpha, inward=1)
     for y, length, width_px, colour, alpha in ((0.06, 0.36, 12, cyan, 150), (0.20, 0.22, 3, cyan, 210),
-                                               (0.34, 0.30, 7, QColor("#2f8cff"), 180), (0.50, 0.16, 2, cyan, 220),
+                                               (0.34, 0.30, 7, blue_c, 180), (0.50, 0.16, 2, cyan, 220),
                                                (0.62, 0.30, 9, blue, 150), (0.80, 0.24, 4, cyan, 190)):
         beam(w, h * y, w * length, width_px, colour, alpha, inward=-1)
 

@@ -3,72 +3,38 @@ import os
 from PyQt6.QtGui import QColor
 
 class ThemeManager:
-    DEFAULT_THEME = "Ghost Mint"
+    DEFAULT_THEME = "Ghosty Neon"
     # Design styles change shape, type and effects across the whole app.
     # Colour presets stay independent, so Appearance keeps working as before.
     DEFAULT_STYLE = "Ghosty"
     STYLES = {
         "Ghosty": {
             "label": "Ghosty",
-            "description": "Signature look: soft glow, rounded cards, mascot.",
-            "palette": "Ghost Mint",
-            "font": "'Segoe UI'", "radius": 12, "button_radius": 8, "mono_titles": False,
-            "gradient": 0.06, "accent_border": 0.0, "mascot": True,
+            "description": "Fun and full of character: glowing neon waves behind the app, "
+                           "neon-edged panels and the Ghosty mascot.",
+            "font": "'Segoe UI'", "radius": 16, "button_radius": 9, "mono_titles": False,
+            "gradient": 0.10, "accent_border": 0.0, "mascot": True, "neon": True,
         },
         "Professional": {
             "label": "Professional",
-            "description": "Calm, flat and business-friendly. No flair.",
-            "palette": "Ghosty Professional",
-            "font": "'Segoe UI'", "radius": 6, "button_radius": 5, "mono_titles": False,
-            "gradient": 0.0, "accent_border": 0.0, "mascot": False,
-        },
-        "Professional Light": {
-            "label": "Professional Light",
-            "description": "Bright office look for daytime and presentations.",
-            "palette": "Clean Light",
-            "font": "'Segoe UI'", "radius": 6, "button_radius": 5, "mono_titles": False,
-            "gradient": 0.0, "accent_border": 0.0, "mascot": False,
-        },
-        "Hacker": {
-            "label": "Hacker",
-            "description": "Terminal green, monospace type, glowing edges.",
-            "palette": "Ghosty Hacker",
-            "font": "'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace",
-            "radius": 3, "button_radius": 3, "mono_titles": True,
-            "gradient": 0.10, "accent_border": 0.35, "mascot": True,
-        },
-        "Amber Terminal": {
-            "label": "Amber Terminal",
-            "description": "Retro amber monitor with monospace readouts.",
-            "palette": "Ghosty Amber",
-            "font": "'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace",
-            "radius": 2, "button_radius": 2, "mono_titles": True,
-            "gradient": 0.08, "accent_border": 0.30, "mascot": True,
-        },
-        "Midnight Violet": {
-            "label": "Midnight Violet",
-            "description": "Deep purple to match the Ghosty mascot.",
-            "palette": "Ghosty Violet",
+            "description": "Clean control-room dashboard: calm dark cards in a symmetric grid, "
+                           "no backdrop effects. Business-friendly.",
             "font": "'Segoe UI'", "radius": 12, "button_radius": 8, "mono_titles": False,
-            "gradient": 0.08, "accent_border": 0.15, "mascot": True,
-        },
-        "Synthwave": {
-            "label": "Synthwave",
-            "description": "Neon pink and cyan with a retro glow.",
-            "palette": "Ghosty Synthwave",
-            "font": "'Segoe UI'", "radius": 10, "button_radius": 8, "mono_titles": False,
-            "gradient": 0.12, "accent_border": 0.30, "mascot": True,
-        },
-        "Ocean": {
-            "label": "Ocean",
-            "description": "Cool blues, easy on the eyes for long sessions.",
-            "palette": "Deep Ocean",
-            "font": "'Segoe UI'", "radius": 10, "button_radius": 7, "mono_titles": False,
-            "gradient": 0.05, "accent_border": 0.0, "mascot": True,
+            "gradient": 0.04, "accent_border": 0.0, "mascot": False, "neon": False,
         },
     }
+    # The colour theme a new install starts with for each UI style.
+    STYLE_DEFAULT_COLOURS = {"Ghosty": "Ghosty Neon", "Professional": "Ghosty Professional"}
 
     DEFAULT_THEMES = {
+        "Ghosty Neon": {
+            "primary": "#d61cff",
+            "secondary": "#00eeff",
+            "background": "#05041a",
+            "surface": "#120b2e",
+            "text": "#f1ecff",
+            "accent": "#e35cff"
+        },
         "Ghost Mint": {
             "primary": "#78e6c4",
             "secondary": "#93b8f5",
@@ -220,13 +186,13 @@ class ThemeManager:
     def style_settings(self):
         return self.STYLES.get(self.style, self.STYLES[self.DEFAULT_STYLE])
 
-    def set_style(self, style_name, use_palette=True):
-        """Switch the design style; optionally also switch to its matching colours."""
+    def set_style(self, style_name, use_palette=False):
+        """Switch the UI style. Colours stay as chosen unless use_palette asks for the style's default."""
         if style_name not in self.STYLES:
             return False
         self.style = style_name
         if use_palette:
-            self.current_theme = self.STYLES[style_name]["palette"]
+            self.current_theme = self.STYLE_DEFAULT_COLOURS[style_name]
         self.save_settings()
         return True
 
@@ -294,6 +260,17 @@ class ThemeManager:
                          f"stop:1 {blend(surface, background, 0.35)})")
         else:
             card_fill = surface
+        neon = bool(style.get("neon")) and not getattr(self, "_reduce_effects", False)
+        secondary = colors["secondary"]
+
+        def rgba(value, alpha):
+            c = QColor(value)
+            return f"rgba({c.red()}, {c.green()}, {c.blue()}, {alpha})"
+        if neon:
+            card_fill = (f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {rgba(blend(surface, accent, 0.10), 215)}, "
+                         f"stop:1 {rgba(blend(surface, background, 0.4), 200)})")
+            card_border = (f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {rgba(accent, 210)}, "
+                           f"stop:1 {rgba(secondary, 210)})")
         title_transform = "letter-spacing: 2px;" if style["mono_titles"] else ""
         section_color = accent if style["mono_titles"] else muted
 
@@ -354,6 +331,10 @@ class ThemeManager:
             QFrame#DashboardCard:hover, QFrame#MonitorCard:hover {{ border-color: {blend(card_border, accent, 0.45)}; }}
             QLabel#CardTitle {{ font-size: 14px; font-weight: 600; }}
             QLabel#StatusText {{ font-size: 11px; font-weight: 600; }}
+            QLabel#FooterReadout {{
+                color: {muted}; padding: 0 6px;
+                font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; font-size: 10px;
+            }}
             QLabel#ReadoutChip {{
                 background: {blend(background, surface, 0.6)}; border: 1px solid {border};
                 border-radius: {button_radius}px; padding: 4px 9px; color: {muted};
@@ -370,7 +351,7 @@ class ThemeManager:
             }}
             QPushButton#ThemeTile {{
                 background: {surface}; border: 1px solid {border}; border-radius: {radius}px;
-                padding: 0; text-align: left; min-height: 64px; max-height: 64px;
+                padding: 0; text-align: left; min-height: 58px;
             }}
             QPushButton#ThemeTile:hover {{ border-color: {accent}; }}
             QPushButton#ThemeTile:checked {{ border: 2px solid {accent}; background: {hover}; }}
@@ -479,4 +460,34 @@ class ThemeManager:
             }}
             QTreeView::indicator:checked, QListView::indicator:checked {{ background: {accent}; border-color: {accent}; }}
             QToolTip {{ background: {surface}; color: {text}; border: 1px solid {border}; padding: 6px; }}
+        """ + (self._neon_overrides(locals()) if neon else "")
+
+    @staticmethod
+    def _neon_overrides(v):
+        """Ghosty UI style: let the neon backdrop glow through translucent chrome."""
+        rgba, accent, secondary = v["rgba"], v["accent"], v["secondary"]
+        sidebar, background, surface, border = v["sidebar"], v["background"], v["surface"], v["border"]
+        card_border, radius = v["card_border"], v["radius"]
+        return f"""
+            QMainWindow {{ background: {background}; }}
+            QWidget#RightPanel {{ background: transparent; }}
+            QFrame#Sidebar {{ background: {rgba(sidebar, 205)}; border-right: 1px solid {rgba(accent, 120)}; }}
+            QFrame#HeaderFrame {{ background: {rgba(background, 150)}; border-bottom: 1px solid {rgba(accent, 110)}; }}
+            QFrame#WorkspaceFooter {{ background: {rgba(background, 170)}; border-top: 1px solid {rgba(secondary, 110)}; }}
+            QFrame#GuideBanner {{ background: {rgba(surface, 190)}; border-bottom: 1px solid {rgba(secondary, 100)}; }}
+            QFrame#DashboardCard, QFrame#MonitorCard, QFrame#DashboardHero, QGroupBox {{
+                border: 1px solid {card_border};
+            }}
+            QFrame#DashboardHero {{ border-top: 2px solid {card_border}; }}
+            QLabel#BrandName {{ font-weight: 800; font-style: italic; color: {accent}; }}
+            QLabel#HeroTitle {{ font-weight: 800; }}
+            QLabel#HeroEyebrow, QLabel#SectionTitle {{ color: {secondary}; }}
+            QLabel#PageTitle {{ font-weight: 800; }}
+            QPushButton#PrimaryBtn {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {accent}, stop:1 {secondary});
+                border: none;
+            }}
+            QTreeWidget, QListWidget, QTabWidget::pane, QTextEdit, QPlainTextEdit {{
+                background: {rgba(surface, 200)};
+            }}
         """

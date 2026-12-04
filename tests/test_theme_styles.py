@@ -30,18 +30,29 @@ class ThemeStyleManagerTests(unittest.TestCase):
             manager = ThemeManager(str(path))
             self.assertEqual(manager.style, "Ghosty")
             self.assertEqual(manager.current_theme, "Neon Rose")
+            path.write_text(json.dumps({"current_theme": "Ocean", "style": "Hacker"}), encoding="utf-8")
+            manager.load_settings()  # a style from the earlier build falls back safely
+            self.assertEqual(manager.style, "Ghosty")
+            self.assertIn("background", manager.get_theme_colors())
 
-    def test_style_switch_persists_and_picks_matching_colours(self):
+    def test_ui_style_and_colour_theme_are_independent_and_persist(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "theme.json"
             manager = ThemeManager(str(path))
-            self.assertTrue(manager.set_style("Hacker"))
-            self.assertEqual(manager.current_theme, "Ghosty Hacker")
+            self.assertEqual(manager.style, "Ghosty")
+            self.assertEqual(manager.current_theme, "Ghosty Neon")
+            manager.set_theme("Deep Ocean")
+            self.assertTrue(manager.set_style("Professional"))
+            self.assertEqual(manager.current_theme, "Deep Ocean")
             reloaded = ThemeManager(str(path))
-            self.assertEqual(reloaded.style, "Hacker")
-            self.assertIn("Consolas", reloaded.get_stylesheet())
+            self.assertEqual(reloaded.style, "Professional")
+            self.assertEqual(reloaded.current_theme, "Deep Ocean")
+            self.assertNotIn("QWidget#RightPanel {{ background: transparent", reloaded.get_stylesheet())
             self.assertFalse(reloaded.set_style("Unknown"))
-            self.assertEqual(reloaded.style, "Hacker")
+            self.assertEqual(reloaded.style, "Professional")
+            reloaded.set_style("Ghosty")
+            self.assertIn("QWidget#RightPanel { background: transparent; }", reloaded.get_stylesheet())
+            self.assertEqual(set(ThemeManager.STYLES), {"Ghosty", "Professional"})
 
     def test_style_can_keep_custom_colours(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -129,41 +140,48 @@ class ThemeStyleWindowTests(unittest.TestCase):
             self.assertEqual(window.page_title.text(), button.text())
         window.guide_banner.hide_btn.click()
         self.assertTrue(window.guide_banner.isHidden())
-        self.assertFalse(window.guide_switch.isChecked())
         self.assertFalse(window._s_guide_mode.isChecked())
         self.assertFalse(window._app_settings["guide_mode"])
-        window.guide_switch.click()
+        window._s_guide_mode.click()
         self.assertFalse(window.guide_banner.isHidden())
         self.assertTrue(window._s_guide_mode.isChecked())
         window.switch_page(0)
 
-    def test_every_theme_is_one_click_in_settings_appearance(self):
+    def test_ui_style_tiles_change_look_but_keep_colours(self):
         window = self.window
-        self.assertGreaterEqual(len(ThemeManager.STYLES), 8)
-        self.assertEqual(set(window._style_choices), set(ThemeManager.STYLES))
+        window.appearance_dialog.apply_preset("Neon Rose")
         for name, tile in window._style_choices.items():
             tile.click()
             self.assertEqual(window.theme_manager.style, name)
-            self.assertEqual(window.theme_manager.current_theme, ThemeManager.STYLES[name]["palette"])
+            self.assertEqual(window.theme_manager.current_theme, "Neon Rose")
             self.assertTrue(tile.isChecked())
             self.assertEqual(sum(other.isChecked() for other in window._style_choices.values()), 1)
+            self.assertEqual(window.backdrop.enabled, name == "Ghosty")
             self.assertFalse(window.grab().isNull())
         window._style_choices["Ghosty"].click()
-        self.assertEqual(window.theme_manager.current_theme, "Ghost Mint")
+        window.appearance_dialog.apply_preset("Ghosty Neon")
 
-    def test_theming_has_one_home(self):
+    def test_every_colour_theme_works_with_both_ui_styles(self):
         window = self.window
-        self.assertFalse(hasattr(window, "style_combo"))
+        for style in ThemeManager.STYLES:
+            window.set_design_style(style)
+            for preset in ThemeManager.DEFAULT_THEMES:
+                window.appearance_dialog.apply_preset(preset)
+                self.assertEqual(window.theme_manager.current_theme, preset)
+                self.assertEqual(window.theme_manager.style, style)
+        window.set_design_style("Ghosty")
+        window.appearance_dialog.apply_preset("Ghosty Neon")
+
+    def test_theming_lives_only_in_settings(self):
+        window = self.window
+        for removed in ("style_combo", "appearance_btn", "guide_switch", "help_btn", "colour_options_btn"):
+            self.assertFalse(hasattr(window, removed), removed)
         self.assertIs(window.appearance_dialog.parentWidget(), window.appearance_card)
-        window.appearance_btn.click()
+        window.open_appearance_settings()
         self.assertEqual(window.content_stack.currentIndex(), 17)
-        self.assertFalse(window.appearance_dialog.isVisible())
-        window.colour_options_btn.setChecked(True)
         self.assertTrue(window.appearance_dialog.isVisible())
-        window.appearance_dialog.apply_preset("Neon Rose")
-        self.assertEqual(window.theme_manager.current_theme, "Neon Rose")
-        window.colour_options_btn.setChecked(False)
-        window._style_choices["Ghosty"].click()
+        for readout in (window.readout_cpu, window.readout_ram, window.readout_net, window.readout_uptime):
+            self.assertFalse(window.header_frame.isAncestorOf(readout))
         window.switch_page(0)
 
     def test_live_usage_updates_cards_header_and_network(self):

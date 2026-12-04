@@ -542,12 +542,8 @@ class DashboardPage(QWidget):
         self.mascot_label.setAccessibleName("Ghosty mascot")
         self.mascot_label.setFixedSize(96, 88)
         self.mascot_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        mascot = QPixmap(get_resource_path("images/ghostmascot.png"))
-        if not mascot.isNull():
-            self.mascot_label.setPixmap(mascot.scaled(
-                96, 88, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            ))
+        self._mascot_source = None
+        self._set_mascot("images/ghostmascot.png")
         self.mascot_label.hide()
         top.addWidget(self.mascot_label, 0, Qt.AlignmentFlag.AlignTop)
         hero_layout.addLayout(top)
@@ -556,7 +552,11 @@ class DashboardPage(QWidget):
         health_title.setObjectName("SectionTitle")
         hero_layout.addWidget(health_title)
         self.health_circle = CircularProgressBar()
-        hero_layout.addWidget(self.health_circle)
+        pulse_row = QHBoxLayout()
+        pulse_row.setSpacing(6)
+        pulse_row.addWidget(self.health_circle)
+        pulse_row.addStretch()
+        hero_layout.addLayout(pulse_row)
         self.health_warning = QLabel("Checking CPU, memory and storage…")
         self.health_warning.setObjectName("MutedText")
         self.health_warning.setWordWrap(True)
@@ -683,14 +683,34 @@ class DashboardPage(QWidget):
         self.net_card.set_colors(colors.get("tertiary", "#c5adf3"), colors["primary"])
         self.health_circle._color = QColor(colors["primary"])
         self._show_mascot = bool(style.get("mascot", True))
-        self.eyebrow.setText("root@ghosty:~/control-room$" if style.get("mono_titles")
-                             else "GHOSTY  /  CONTROL ROOM")
+        if style.get("neon"):
+            self.mascot_label.setFixedSize(100, 96)
+            self._mascot_source = None
+            self._set_mascot("images/maintenance_ghost.png")
+        else:
+            self.mascot_label.setFixedSize(96, 88)
+            self._mascot_source = None
+            self._set_mascot("images/ghostmascot.png")
+        self.eyebrow.setText("GHOSTY CONTROL ROOM" if style.get("neon") else "GHOSTY  /  CONTROL ROOM")
         self._update_mascot()
+
+    def _set_mascot(self, path):
+        if path == self._mascot_source:
+            return
+        mascot = QPixmap(get_resource_path(path))
+        if mascot.isNull() and path != "images/ghostmascot.png":
+            mascot = QPixmap(get_resource_path("images/ghostmascot.png"))
+        self._mascot_source = path
+        if not mascot.isNull():
+            self.mascot_label.setPixmap(mascot.scaled(
+                self.mascot_label.width(), self.mascot_label.height(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
 
     def _update_mascot(self):
         pixmap = self.mascot_label.pixmap()
         hero_width = self.hero.width() if self._columns == 2 else (self.width() - 56) / 3
-        self.mascot_label.setVisible(self._show_mascot and self.width() >= 860 and hero_width >= 300
+        self.mascot_label.setVisible(self._show_mascot and self.width() >= 860 and hero_width >= self.mascot_label.width() + 215
                                      and pixmap is not None and not pixmap.isNull())
 
     def resizeEvent(self, event: QResizeEvent | None = None) -> None:
@@ -734,6 +754,50 @@ class ToggleSwitch(QAbstractButton):
             painter.drawRoundedRect(QRectF(0.5, 0.5, 39, 21), 10.5, 10.5)
 
 
+class BackdropWidget(QWidget):
+    """The window's background. In the Ghosty UI style it paints the neon-wave backdrop
+    from the maintenance window, recoloured to the colour theme; otherwise it stays plain."""
+
+    RENDER_SIZE = (1600, 1000)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Backdrop")
+        self._enabled = False
+        self._key = None
+        self._pixmap = None
+        self._opacity = 1.0
+
+    def set_backdrop(self, enabled, first="#d61cff", second="#00eeff", background="#05041a"):
+        light = QColor(background).lightness() > 150
+        key = (enabled, first, second, light)
+        if key == self._key:
+            return
+        self._key = key
+        self._enabled = enabled
+        self._opacity = 0.22 if light else 1.0
+        self._background = QColor(background)
+        if enabled:
+            from src.gui.maintenance_window import paint_neon_waves
+            self._pixmap = paint_neon_waves(*self.RENDER_SIZE, first=first, second=second)
+        else:
+            self._pixmap = None
+        self.update()
+
+    @property
+    def enabled(self):
+        return self._enabled
+
+    def paintEvent(self, event: QPaintEvent | None = None) -> None:
+        if not self._enabled or self._pixmap is None:
+            return
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), self._background)
+        painter.setOpacity(self._opacity)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawPixmap(QRectF(self.rect()), self._pixmap, QRectF(self._pixmap.rect()))
+
+
 class GuideBanner(QFrame):
     """Plain-language help for the page that is open. Shown while Guide mode is on."""
 
@@ -759,7 +823,7 @@ class GuideBanner(QFrame):
         layout.addLayout(text, 1)
         self.hide_btn = QPushButton("Hide guides")
         self.hide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.hide_btn.setToolTip("Turn Guide mode off. Switch it back on from the header or Settings.")
+        self.hide_btn.setToolTip("Turn Guide mode off. Switch it back on in Settings > Appearance.")
         layout.addWidget(self.hide_btn, 0, Qt.AlignmentFlag.AlignTop)
 
     def set_guide(self, title, body):

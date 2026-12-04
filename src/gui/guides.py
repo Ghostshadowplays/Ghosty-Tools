@@ -7,8 +7,8 @@ PAGE_GUIDES = {
     "Dashboard": (
         "Your control room at a glance",
         "Gauges and graphs update every 2 seconds. <b>Green</b> means optimal, <b>amber</b> busy, "
-        "<b>red</b> high load. Start with <b>Run security scan</b>, then <b>Quick tune-up</b>. "
-        "Press <b>Ctrl+K</b> anywhere to find a tool.",
+        "<b>red</b> high load. Live CPU, RAM, network and uptime also sit in the bottom bar on every page. "
+        "Start with <b>Run security scan</b>, then <b>Quick tune-up</b>. Press <b>Ctrl+K</b> to find a tool.",
     ),
     "System": (
         "Repairs and Windows care",
@@ -90,9 +90,9 @@ PAGE_GUIDES = {
     ),
     "Settings": (
         "Make Ghosty yours",
-        "<b>Appearance</b> holds every theme option: click a theme tile to switch the whole app. "
-        "<b>Fine-tune colours</b> opens colour presets, brightness and custom colours. "
-        "The sidebar's <b>Themes &amp; appearance</b> button brings you straight here.",
+        "<b>UI style</b> changes the look of the whole program: <b>Ghosty</b> is fun with neon waves and the mascot, "
+        "<b>Professional</b> is a clean dashboard. <b>Colour theme</b> then recolours whichever style you chose. "
+        "Turn these tips on or off with <b>Guide mode</b> at the bottom of Appearance.",
     ),
     "Gaming": (
         "Gaming mode and compatibility",
