@@ -62,6 +62,19 @@ class Finding:
     def is_vulnerability(self) -> bool:
         return self.status == "issue" and self.severity != "Informational"
 
+    @property
+    def urgency(self) -> str:
+        """Traffic-light level: red (fix now), amber (look at it), green (fine), grey (couldn't check)."""
+        if self.status == "pass":
+            return "green"
+        if self.status != "issue":
+            return "grey"
+        if self.severity in ("Critical", "High"):
+            return "red"
+        if self.severity in ("Medium", "Low"):
+            return "amber"
+        return "green"  # an informational note, nothing to fix
+
     def data(self) -> dict:
         return asdict(self)
 

@@ -59,5 +59,19 @@ class SecurityFindingTests(unittest.TestCase):
         self.assertIsNone(finding.action_key)
 
 
+
+class UrgencyColourTests(unittest.TestCase):
+    def test_traffic_light_levels(self):
+        from src.core.security_findings import Finding
+        def make(status, severity):
+            return Finding("x", severity, "", "", "", "", status=status)
+        self.assertEqual(make("issue", "Critical").urgency, "red")
+        self.assertEqual(make("issue", "High").urgency, "red")
+        self.assertEqual(make("issue", "Medium").urgency, "amber")
+        self.assertEqual(make("issue", "Low").urgency, "amber")
+        self.assertEqual(make("issue", "Informational").urgency, "green")
+        self.assertEqual(make("pass", "Informational").urgency, "green")
+        self.assertEqual(make("unavailable", "Informational").urgency, "grey")
+
 if __name__ == "__main__":
     unittest.main()

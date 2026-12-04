@@ -118,6 +118,52 @@ class MaintenanceWindowTests(unittest.TestCase):
         self.assertIn("Maintenance results", self.window.done_heading.text())
         self.assertIn("Maintenance started", self.window.log.toPlainText())
 
+    def test_standard_user_is_asked_to_elevate_instead_of_starting(self):
+        from unittest.mock import patch
+        started = []
+        self.window.start_requested.connect(started.append)
+        with (patch("src.gui.maintenance_window.is_admin", return_value=False),
+              patch("src.gui.maintenance_window.plan_requires_admin", return_value=True),
+              patch.object(self.window, "_ask_to_elevate") as ask):
+            self.window._start_clicked()
+        ask.assert_called_once()
+        self.assertEqual(started, [])
+        with (patch("src.gui.maintenance_window.is_admin", return_value=True),
+              patch("src.gui.maintenance_window.plan_requires_admin", return_value=True)):
+            self.window._start_clicked()
+        self.assertEqual(len(started), 1)
+
+    def test_elevation_reopens_maintenance_and_survives_a_declined_prompt(self):
+        from unittest.mock import patch
+        from PyQt6.QtWidgets import QMessageBox
+        with (patch("src.gui.maintenance_window.elevate_privileges", return_value=False) as elevate,
+              patch.object(QMessageBox, "information") as information):
+            self.window._elevate()
+        elevate.assert_called_once_with(extra_args=["--open-maintenance"])
+        information.assert_called_once()
+
+    def test_results_are_plain_english_with_technical_details_on_request(self):
+        summary = {"outcome": "Completed with warnings", "counts": {"Succeeded": 1, "Failed": 0}, "restart_recommended": True,
+                   "results": [{"id": "cleanup_temp", "title": "Clear temporary files", "status": "Succeeded",
+                                "detail": "Freed 2048.0 MB (1.0 MB remains)", "verified": True, "recovery": None},
+                               {"id": "services", "title": "Verify and start core services", "status": "Warning",
+                                "detail": "wuauserv: exit 1", "verified": False, "recovery": None}]}
+        self.window.show()
+        self.window.on_summary(summary)
+        self.app.processEvents()
+        body = self.window.friendly_body.text()
+        self.assertIn("Freed up 2.0 GB", body)
+        self.assertIn("Restart your PC", body)
+        self.assertNotIn("wuauserv", body)
+        self.assertTrue(self.window.friendly_scroll.isVisible())
+        self.assertFalse(self.window.summary_text.isVisible())
+        self.assertFalse(self.window.log.isVisible())
+        self.window.details_button.click()
+        self.assertTrue(self.window.summary_text.isVisible())
+        self.assertTrue(self.window.log.isVisible())
+        self.assertIn("wuauserv", self.window.summary_text.toPlainText())
+        self.window.close()
+
     def test_do_not_interrupt_warning_follows_state(self):
         from src.gui.maintenance_window import WARNING_BEFORE, WARNING_DONE_RESTART, WARNING_RUNNING
         self.assertEqual(self.window.warning_label.text(), WARNING_BEFORE)

@@ -373,6 +373,25 @@ def select_steps(steps: list[Step], options: dict | None = None) -> list[Step]:
     return [step for step in steps if step.id == "recovery_health" or options.get(step.id, step.default_enabled) is True]
 
 
+ROOT_STEP_IDS = {"apt_update", "apt_upgrade", "apt_autoremove", "apt_clean", "journal"}
+
+
+def plan_requires_admin(steps: list[Step], platform: str | None = None) -> bool:
+    """Whether this plan can only do its job with administrator/root rights.
+
+    On Windows almost every step (SFC, DISM, services, registry, CHKDSK, Temp under
+    C:\\Windows) is refused for a standard user, so the run would only produce a list
+    of failures.  On Linux only the APT/journal steps need root; macOS steps run as
+    the user (Homebrew must not run as root).
+    """
+    platform = platform or sys.platform
+    if platform == "win32":
+        return any(step.id != "recovery_health" for step in steps)
+    if platform == "darwin":
+        return False
+    return any(step.id in ROOT_STEP_IDS for step in steps)
+
+
 def build_plan(platform: str | None = None, drive: str = "C") -> list[Step]:
     platform = platform or sys.platform
     if platform == "win32":

@@ -1,6 +1,7 @@
 """Account safety and recovery with a simulated Windows account database."""
 
 from copy import deepcopy
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -176,6 +177,19 @@ class AccountRecoveryTests(unittest.TestCase):
         findings = account_findings(self.backend.inventory())
         self.assertTrue(any("blank password status is unknown" in row[0] for row in findings))
         self.assertTrue(all(row[2].startswith("account:") for row in findings))
+
+    def test_disabled_and_ordinary_accounts_are_not_reported_as_problems(self):
+        disabled = dict(self.backend.accounts[0], sid=OTHER, name="Guest", enabled=False,
+                        password_required=False, last_logon=None, password_last_set=None)
+        ordinary = dict(self.backend.accounts[0], last_logon=None, password_last_set=None)
+        findings = account_findings({"accounts": [disabled, ordinary], "groups": []})
+        self.assertEqual(findings, [])  # built-in disabled accounts and missing timestamps aren't risks
+        admin = dict(ordinary, administrator=True)
+        with patch.dict(os.environ, {"USERNAME": "someone-else", "USER": "someone-else"}):
+            findings = account_findings({"accounts": [admin], "groups": []})
+        self.assertEqual([row[1] for row in findings], ["Low"])
+        with patch.dict(os.environ, {"USERNAME": admin["name"], "USER": admin["name"]}):
+            self.assertEqual(account_findings({"accounts": [admin], "groups": []}), [])  # signed in now
 
     def test_reserved_names_and_invalid_groups_rejected(self):
         for name in ("Administrator", "bad/name", "bad\\name", "12345", " name", "name."):

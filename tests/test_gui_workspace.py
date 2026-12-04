@@ -117,23 +117,48 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(self.window.shred_path_label.text(), "No file selected")
             self.assertTrue(path.exists())
 
-    def test_failed_deep_cleanup_does_not_report_completion(self):
+    def test_failed_quick_cleanup_does_not_report_completion(self):
         from PyQt6.QtWidgets import QMessageBox
         old_status = getattr(self.window, "_session_deep_clean_done", False)
         self.addCleanup(setattr, self.window, "_session_deep_clean_done", old_status)
         self.window._session_deep_clean_done = False
         with (patch("src.gui.main_window.sys.platform", "win32"),
               patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
-              patch("src.core.cleanup_engine.CleanupEngine.clean_disk_caches", return_value=(False, "Fixture locked file")),
+              patch.object(QMessageBox, "warning") as warning,
+              patch("src.core.cleanup_engine.CleanupEngine.quick_cleanup",
+                    return_value={"error": "Fixture failure", "freed": 0, "deleted": 0, "skipped": 0,
+                                  "areas": [], "needs_admin": []}),
               patch.object(RecoveryController, "submit") as submit,
-              patch.object(RecoveryController, "_report") as report,
               patch.object(self.window, "notify_tray") as notify):
             self.window.run_disk_cleanup()
             function, callback = submit.call_args.args
             callback({"value": function()})
             self.assertFalse(self.window._session_deep_clean_done)
             notify.assert_not_called()
-            report.assert_called_once()
+            warning.assert_called_once()
+
+    def test_quick_cleanup_reports_space_and_admin_only_areas_in_plain_words(self):
+        from PyQt6.QtWidgets import QMessageBox
+        old_status = getattr(self.window, "_session_deep_clean_done", False)
+        self.addCleanup(setattr, self.window, "_session_deep_clean_done", old_status)
+        report = {"freed": 300 * 1048576, "deleted": 40, "skipped": 3, "admin": False,
+                  "areas": [{"name": "Your temporary files", "freed": 300 * 1048576, "deleted": 40, "skipped": 3}],
+                  "needs_admin": ["Windows temporary files"]}
+        with (patch("src.gui.main_window.sys.platform", "win32"),
+              patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+              patch.object(QMessageBox, "information") as information,
+              patch("src.core.cleanup_engine.CleanupEngine.quick_cleanup", return_value=report),
+              patch.object(RecoveryController, "submit") as submit,
+              patch.object(self.window, "notify_tray"),
+              patch.object(self.window, "log_activity")):
+            self.window.run_disk_cleanup()
+            function, callback = submit.call_args.args
+            callback({"value": function()})
+            text = information.call_args.args[2]
+            self.assertIn("freed up 300 MB", text)
+            self.assertIn("Windows temporary files", text)
+            self.assertIn("Elevate to administrator", text)
+            self.assertTrue(self.window._session_deep_clean_done)
 
     def test_network_info_requires_reveal_and_stays_hidden_after_async_result(self):
         window = self.window

@@ -99,7 +99,11 @@ def aggregate_engines(rows):
 
 class WindowsGpuCounters:
     """Persistent PDH query uses English names even on localised Windows systems."""
-    def __init__(self):
+    ENGINE_COUNTER = r"\GPU Engine(*)\Utilization Percentage"
+    DEDICATED_MEMORY_COUNTER = r"\GPU Adapter Memory(*)\Dedicated Usage"  # bytes per adapter
+
+    def __init__(self, counter=ENGINE_COUNTER, aggregate=None):
+        self.aggregate = aggregate or aggregate_engines
         library = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/pdh.dll"
         self.api = ctypes.WinDLL(str(library), use_last_error=True)
         self.query = wintypes.HANDLE()
@@ -113,7 +117,7 @@ class WindowsGpuCounters:
         try:
             if self.api.PdhOpenQueryW(None, 0, ctypes.byref(self.query)) != 0:
                 raise OSError("Windows GPU performance query is unavailable")
-            if self.api.PdhAddEnglishCounterW(self.query, r"\GPU Engine(*)\Utilization Percentage", 0, ctypes.byref(self.counter)) != 0:
+            if self.api.PdhAddEnglishCounterW(self.query, counter, 0, ctypes.byref(self.counter)) != 0:
                 raise OSError("The display driver does not expose Windows GPU counters")
             self.api.PdhCollectQueryData(self.query)
         except Exception:
@@ -134,8 +138,8 @@ class WindowsGpuCounters:
         if count.value > len(buffer) // ctypes.sizeof(_PdhCounterItem):
             return None
         items = ctypes.cast(buffer, ctypes.POINTER(_PdhCounterItem))
-        return aggregate_engines([(items[index].name or "", items[index].value.doubleValue) for index in range(count.value)
-                                  if items[index].value.status in (0, 1)])
+        return self.aggregate([(items[index].name or "", items[index].value.doubleValue) for index in range(count.value)
+                               if items[index].value.status in (0, 1)])
 
     def close(self):
         if self.query:
@@ -145,6 +149,12 @@ class WindowsGpuCounters:
     def __del__(self):
         if getattr(self, "query", None):
             self.close()
+
+
+def largest_value(rows):
+    """Biggest per-adapter value (e.g. dedicated video memory in use), or None."""
+    values = [value for _, value in rows if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0]
+    return max(values) if values else None
 
 
 def nvidia_reading(output):
@@ -227,3 +237,63 @@ class GpuSampler:
         if self.counters is not None:
             self.counters.close()
             self.counters = None
+
+
+def primary_gpu():
+    """``(name, dedicated video memory in GB)`` of the largest graphics card; ``(None, None)`` if unknown.
+
+    Windows: the driver's ``HardwareInformation.qwMemorySize`` registry value (accurate above 4 GB, unlike
+    WMI's AdapterRAM).  Linux: amdgpu's sysfs counter, then nvidia-smi.  Integrated graphics report None.
+    """
+    cards = []  # (bytes, name)
+    if sys.platform == "win32":
+        try:
+            import winreg
+            base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as root:
+                index = 0
+                while True:
+                    try:
+                        sub = winreg.EnumKey(root, index)
+                    except OSError:
+                        break
+                    index += 1
+                    try:
+                        with winreg.OpenKey(root, sub) as adapter:
+                            value, _ = winreg.QueryValueEx(adapter, "HardwareInformation.qwMemorySize")
+                            try:
+                                name = winreg.QueryValueEx(adapter, "DriverDesc")[0]
+                            except OSError:
+                                name = None
+                            if isinstance(value, int) and value > 0:
+                                cards.append((value, name))
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+    elif sys.platform.startswith("linux"):
+        for path in Path("/sys/class/drm").glob("card[0-9]*/device/mem_info_vram_total"):
+            try:
+                cards.append((int(path.read_text().strip()), "AMD Radeon"))
+            except (OSError, ValueError):
+                continue
+    if not cards:
+        tool = shutil.which("nvidia-smi")
+        if tool:
+            try:
+                result = run_command([tool, "--query-gpu=memory.total,name", "--format=csv,noheader,nounits"], timeout=3)
+                for line in result.stdout.splitlines():
+                    total, _, name = line.partition(",")
+                    if total.strip():
+                        cards.append((int(float(total)) * 1024 * 1024, name.strip() or None))
+            except (OSError, ValueError):
+                pass
+    if not cards:
+        return None, None
+    size, name = max(cards, key=lambda card: card[0])
+    return name, round(size / 2 ** 30, 1)
+
+
+def gpu_memory_gb():
+    """Dedicated video memory of the largest graphics card in GB, or None if it can't be read."""
+    return primary_gpu()[1]

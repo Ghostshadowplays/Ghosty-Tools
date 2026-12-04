@@ -44,6 +44,17 @@ def setup_logging():
 
 def global_exception_handler(exctype, value, tb):
     """Global exception handler to capture unhandled exceptions."""
+    if issubclass(exctype, SystemExit):
+        # sys.exit() inside a Qt slot (for example "Restart as administrator") lands here.
+        # It is a request to quit, not a crash: end the event loop so the instance lock is
+        # released and the elevated instance can start.
+        app = QApplication.instance()
+        if app is not None:
+            code = value.code if isinstance(getattr(value, "code", None), int) else 0
+            app.exit(code)
+            return
+        sys.__excepthook__(exctype, value, tb)
+        return
     logger = logging.getLogger("CRASH_REPORT")
     os_info = get_os_info()
     
@@ -109,7 +120,8 @@ def main():
         app = QApplication(sys.argv)
 
         instance_lock = QLockFile(os.path.join(get_config_dir(), "ghostytools-instance.lock"))
-        if not instance_lock.tryLock(0):
+        # After "Restart as administrator" the previous instance may still be closing.
+        if not instance_lock.tryLock(15000 if "--after-elevation" in sys.argv else 0):
             from PyQt6.QtWidgets import QMessageBox
             QMessageBox.information(None, "Ghosty Tools", "Ghosty Tools is already running. Open the existing window or its tray icon.")
             return
@@ -117,6 +129,13 @@ def main():
         # Initialize the main window
         window = GhostyTool()
         window.show()
+        if "--open-maintenance" in sys.argv:
+            # Reopen Full System Maintenance after restarting as administrator.
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(600, window.run_system_maintenance)
+        elif "--open-recovery" in sys.argv:
+            from PyQt6.QtCore import QTimer
+            QTimer.singleShot(600, lambda: window.switch_page(19))
         
         # Execute the application
         sys.exit(app.exec())

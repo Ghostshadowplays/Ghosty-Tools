@@ -1,6 +1,7 @@
 """The maintenance plan, progress, activity log and verified results."""
 
 from datetime import datetime
+import html
 from pathlib import Path
 import sys
 
@@ -12,8 +13,10 @@ from PyQt6.QtWidgets import (
     QStackedWidget, QStyledItemDelegate, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from src.core.maintenance import MANUAL, READ_ONLY
+from src.core.friendly_report import friendly_summary, friendly_text
+from src.core.maintenance import MANUAL, READ_ONLY, plan_requires_admin
 from src.gui.dashboard import GhostyMascot
+from src.utils.helpers import elevate_privileges, is_admin
 from src.utils.theme_manager import ThemeManager
 
 # Shown above everything while maintenance runs.  Interrupting DISM/SFC/CHKDSK or
@@ -26,6 +29,12 @@ WARNING_RUNNING_WHY = "Interrupting a repair can leave system files partially re
 WARNING_DONE = "Maintenance has finished. It is now safe to use your computer."
 WARNING_DONE_RESTART = ("Maintenance has finished. It is now safe to use your computer. Restart when you can so "
                         "Windows can apply the repairs that run at startup.")
+ADMIN_NOTICE = ("Ghosty needs administrator access to repair Windows. Without it, Windows blocks almost every step. "
+                "Click \"Restart as administrator\" — Ghosty will close, ask Windows for permission, then reopen "
+                "this screen so you can start.")
+ADMIN_PROMPT = ("Full System Maintenance repairs Windows itself, so it needs administrator access.\n\n"
+                "Ghosty Tools will close and reopen as administrator (Windows will ask you to allow it), then this "
+                "maintenance screen will open again so you can press Start.")
 STATUS_ICON = {"Succeeded": "✓", "Warning": "!", "Failed": "✗", "Skipped": "–", "Unverified": "?", "Running": "●",
                "Pending": "○"}
 
@@ -157,6 +166,17 @@ class MaintenanceWindow(QDialog):
             QProgressBar#MaintOverall::chunk {{
                 background: {c['primary']}; border-radius: 4px;
             }}
+            QFrame#MaintAdminNotice {{
+                background: {warning_fill}; border: 1px solid {warning_text}; border-radius: 10px;
+            }}
+            QFrame#MaintAdminNotice QLabel {{ color: {warning_text}; font-weight: 600; }}
+            QLabel#MaintFriendlyHeadline {{
+                font-family: "Space Grotesk", "Inter", "Segoe UI"; font-size: 26px; font-weight: 700;
+            }}
+            QLabel#MaintFriendlyHeadline[tone="good"] {{ color: {c["good"]}; }}
+            QLabel#MaintFriendlyHeadline[tone="warning"] {{ color: {c["warning"]}; }}
+            QLabel#MaintFriendlyHeadline[tone="problem"] {{ color: {c["problem"]}; }}
+            QLabel#MaintFriendlyBody {{ font-size: 15px; }}
             QPlainTextEdit#MaintLog {{
                 background: {c['background']}; color: {c['text']};
                 font-family: "Consolas", "Menlo", monospace; font-size: 13px;
@@ -255,6 +275,7 @@ class MaintenanceWindow(QDialog):
         intro.setWordWrap(True)
         intro.setObjectName("MaintMiniText")
         layout.addWidget(intro)
+        layout.addWidget(self._admin_notice())
         count = len(self.plan)
         optional = sum(step.optional for step in self.plan)
         noun = "step" if count == 1 else "steps"
@@ -308,6 +329,44 @@ class MaintenanceWindow(QDialog):
         row.addWidget(self.start_button)
         layout.addLayout(row)
         return page
+
+    def needs_admin(self) -> bool:
+        return plan_requires_admin(self.plan) and not is_admin()
+
+    def _admin_notice(self):
+        self.admin_notice = QFrame()
+        self.admin_notice.setObjectName("MaintAdminNotice")
+        row = QHBoxLayout(self.admin_notice)
+        row.setContentsMargins(14, 10, 14, 10)
+        text = QLabel("🛡  " + ADMIN_NOTICE)
+        text.setWordWrap(True)
+        row.addWidget(text, 1)
+        self.elevate_button = QPushButton("Restart as administrator")
+        self.elevate_button.setObjectName("PrimaryBtn")
+        self.elevate_button.clicked.connect(self._elevate)
+        row.addWidget(self.elevate_button)
+        self.admin_notice.setVisible(self.needs_admin())
+        return self.admin_notice
+
+    def _ask_to_elevate(self):
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle("Administrator access needed")
+        box.setText("Ghosty needs administrator access first")
+        box.setInformativeText(ADMIN_PROMPT)
+        restart = box.addButton("Restart as administrator", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(restart)
+        box.exec()
+        if box.clickedButton() is restart:
+            self._elevate()
+
+    def _elevate(self):
+        self.add_activity({"message": "Restarting Ghosty Tools as administrator for Full System Maintenance"})
+        if elevate_privileges(extra_args=["--open-maintenance"]) is False:
+            QMessageBox.information(self, "Still running without administrator access",
+                                    "Windows didn't give permission, so Ghosty is still running normally. "
+                                    "Click \"Restart as administrator\" and choose Yes when Windows asks.")
 
     def _progress_page(self):
         page = QFrame()
@@ -363,22 +422,56 @@ class MaintenanceWindow(QDialog):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(18, 16, 18, 16)
         self.done_heading = QLabel("Maintenance results")
-        self.done_heading.setObjectName("MaintHeading")
+        self.done_heading.setObjectName("MaintCardTitle")
         layout.addWidget(self.done_heading)
+        self.friendly_headline = QLabel()
+        self.friendly_headline.setObjectName("MaintFriendlyHeadline")
+        self.friendly_headline.setWordWrap(True)
+        layout.addWidget(self.friendly_headline)
         self.outcome_label = QLabel()
         self.outcome_label.setObjectName("MaintWizardLine")
         self.outcome_label.setWordWrap(True)
         layout.addWidget(self.outcome_label)
+        # Plain-English results for everyone; the technical report is one click away.
+        self.friendly_scroll = QScrollArea()
+        self.friendly_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.friendly_scroll.setWidgetResizable(True)
+        self.friendly_body = QLabel()
+        self.friendly_body.setObjectName("MaintFriendlyBody")
+        self.friendly_body.setWordWrap(True)
+        self.friendly_body.setTextFormat(Qt.TextFormat.RichText)
+        self.friendly_body.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.friendly_body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.friendly_scroll.setWidget(self.friendly_body)
+        layout.addWidget(self.friendly_scroll, 1)
         self.summary_text = QPlainTextEdit()
         self.summary_text.setObjectName("MaintLog")
         self.summary_text.setReadOnly(True)
         self.summary_text.setMinimumHeight(0)  # scrolls inside the reference-sized card
+        self.summary_text.hide()
         layout.addWidget(self.summary_text, 1)
         row = QHBoxLayout()
+        self.details_button = QPushButton("Show technical details")
+        self.details_button.setObjectName("MaintSecondary")
+        self.details_button.setCheckable(True)
+        self.details_button.toggled.connect(self._show_technical)
+        row.addWidget(self.details_button)
+        copy = QPushButton("Copy results")
+        copy.setObjectName("MaintSecondary")
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(
+            friendly_text(self.summary) if self.summary else ""))
+        row.addWidget(copy)
         recovery = QPushButton("Open Recovery Centre")
         recovery.setObjectName("MaintSecondary")
         recovery.clicked.connect(self._open_recovery)
         row.addWidget(recovery)
+        self.ask_ai_button = QPushButton("Ask AI for help")
+        self.ask_ai_button.setObjectName("MaintSecondary")
+        self.ask_ai_button.setToolTip("Open the AI Assistant with these results attached")
+        self.ask_ai_button.clicked.connect(self._ask_ai)
+        ai_enabled = getattr(self.main_window, "ai_buttons_enabled", None)
+        self.ask_ai_button.setVisible(bool(ai_enabled and ai_enabled()))
+        row.addWidget(self.ask_ai_button)
         row.addStretch()
         close = QPushButton("Close")
         close.setObjectName("PrimaryBtn")
@@ -387,8 +480,14 @@ class MaintenanceWindow(QDialog):
         layout.addLayout(row)
         return page
 
+    def _ask_ai(self):
+        if not self.summary or not hasattr(self.main_window, "open_ai_assistant"):
+            return
+        from src.core.ai_assistant import maintenance_context
+        self.main_window.open_ai_assistant("Maintenance results", maintenance_context(self.summary))
+
     def _log_panel(self):
-        panel = QFrame()
+        panel = self.log_panel = QFrame()
         panel.setObjectName("MaintPanel")
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 18, 18, 18)
@@ -424,6 +523,30 @@ class MaintenanceWindow(QDialog):
             except OSError as error:
                 QMessageBox.warning(self, "Save maintenance log", str(error))
 
+    def _show_technical(self, shown):
+        """Swap the plain-English results for the technical report and activity log."""
+        self.friendly_scroll.setVisible(not shown)
+        self.summary_text.setVisible(shown)
+        self.log_panel.setVisible(shown)
+        self.details_button.setText("Hide technical details" if shown else "Show technical details")
+
+    def _render_friendly(self, summary):
+        view = friendly_summary(summary)
+        self.friendly_headline.setText(view["headline"])
+        self.friendly_headline.setProperty("tone", view["tone"])
+        self.friendly_headline.style().unpolish(self.friendly_headline)
+        self.friendly_headline.style().polish(self.friendly_headline)
+        sections = []
+        for title, icon, rows in (("What Ghosty did", "✓", view["done"]), ("Good to know", "ℹ", view["notes"]),
+                                  ("Didn't work", "✗", view["problems"]), ("What to do next", "→", view["next_steps"])):
+            if rows:
+                items = "".join(f"<tr><td style='padding:3px 10px 3px 0;' valign='top'>{icon}</td>"
+                                f"<td style='padding:3px 0;'>{html.escape(item)}</td></tr>" for item in rows)
+                sections.append(f"<p style='margin:14px 0 4px 0; font-weight:700;'>{html.escape(title)}</p>"
+                                f"<table cellspacing='0'>{items}</table>")
+        self.friendly_body.setText("".join(sections) or "<p>Nothing needed doing.</p>")
+        return view
+
     def _toggle_log(self):
         visible = not self.log.isVisible()
         self.log.setVisible(visible)
@@ -438,6 +561,9 @@ class MaintenanceWindow(QDialog):
         return options
 
     def _start_clicked(self):
+        if self.needs_admin():
+            self._ask_to_elevate()
+            return
         self.start_requested.emit(self.selected_options())
 
     def _request_stop(self):
@@ -578,11 +704,8 @@ class MaintenanceWindow(QDialog):
         self._set_header_status(f"Maintenance {outcome.lower()}")
         self._keep_awake(False)
         self._set_warning("done", restart=bool(summary.get("restart_recommended")))
-        self.outcome_label.setText({
-            "Successfully completed": "Successfully completed. Every step finished and was verified.",
-            "Completed with warnings": "Completed with warnings. Some steps could not be verified or need your attention.",
-            "Partially completed": "Partially completed. Some steps failed; details are below.",
-            "Failed": "Maintenance failed. No step completed successfully."}.get(outcome, outcome))
+        view = self._render_friendly(summary)
+        self.outcome_label.setText(view["subline"])
         lines = [f"Overall result: {outcome}", "",
                  f"Completed and verified: {counts.get('Succeeded', 0)}",
                  f"Completed with warnings: {counts.get('Warning', 0)}",
@@ -613,6 +736,8 @@ class MaintenanceWindow(QDialog):
             lines += ["", "Error: " + summary["error"]]
         self.summary_text.setPlainText("\n".join(lines))
         self.add_activity({"message": f"Maintenance completion: {outcome}", "level": "info"})
+        self.details_button.setChecked(False)
+        self._show_technical(False)  # results get the full width; the log is behind "Show technical details"
         self.stack.setCurrentIndex(2)
 
     def closeEvent(self, event):  # noqa: N802 - Qt API

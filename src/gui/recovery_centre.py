@@ -9,15 +9,18 @@ import threading
 import logging
 
 from PyQt6.QtCore import QObject, QThread, QTimer, Qt, pyqtSignal, pyqtSlot
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout,
                             QInputDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-                            QPushButton, QSpinBox, QTextEdit, QTreeWidget, QTreeWidgetItem,
+                            QPushButton, QSpinBox, QStackedWidget, QTextEdit, QTreeWidget, QTreeWidgetItem,
                             QVBoxLayout, QWidget, QGridLayout)
 
+from src.core.friendly_report import (can_undo, change_state, change_title, health_plain, undo_check_text,
+                                      undo_result_text, when_text)
 from src.core.recovery.integration import get_engine, hardening_profiles, set_approval_handler
 from src.core.recovery.models import capability_guidance
 
 from src.gui.dashboard import DashboardCard, PageHeader
+from src.utils.helpers import elevate_privileges
 
 logger = logging.getLogger(__name__)
 
@@ -284,14 +287,286 @@ class RecoveryController(QObject):
         return True
 
 
+class GuidedRecovery(QWidget):
+    """A linear, plain-English path through recovery for people who are not technical.
+
+    Start → pick a change → review what will happen → result.  It only ever undoes a
+    change when the Recovery Engine says that is safe; anything needing judgement
+    (external changes, manual recovery) is handed to Advanced tools in plain words.
+    """
+
+    START, CHOOSE, REVIEW, RESULT, HEALTH = range(5)
+
+    def __init__(self, centre):
+        super().__init__(centre)
+        self.centre = centre
+        self.controller = centre.controller
+        self.rows = []
+        self.selected_transaction = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.pages = QStackedWidget()
+        for build in (self._start_page, self._choose_page, self._review_page, self._result_page, self._health_page):
+            self.pages.addWidget(build())
+        layout.addWidget(self.pages)
+
+    # ── page helpers ────────────────────────────────────────────────────────
+    @staticmethod
+    def _card(step, heading, text=""):
+        card = DashboardCard(step)
+        title = QLabel(heading)
+        title.setObjectName("PageTitle")
+        title.setWordWrap(True)
+        card.layout.addWidget(title)
+        body = QLabel(text)
+        body.setWordWrap(True)
+        body.setObjectName("MutedText")
+        card.layout.addWidget(body)
+        return card, title, body
+
+    @staticmethod
+    def _choice(title, detail, callback):
+        button = QPushButton(f"{title}\n{detail}")
+        button.setObjectName("GuidedChoice")
+        button.setMinimumHeight(68)
+        button.setStyleSheet("text-align: left; padding: 10px 16px;")
+        button.clicked.connect(callback)
+        return button
+
+    @staticmethod
+    def _buttons(*buttons):
+        row = QHBoxLayout()
+        for button in buttons:
+            if button is None:
+                row.addStretch()
+            else:
+                row.addWidget(button)
+        return row
+
+    def show_page(self, index):
+        self.pages.setCurrentIndex(index)
+
+    # ── pages ───────────────────────────────────────────────────────────────
+    def _start_page(self):
+        card, _title, _body = self._card(
+            "Guided help", "What do you need help with?",
+            "Ghosty backs up your settings before it changes them, so most changes can be put back. "
+            "Pick an option and Ghosty will walk you through it one step at a time.")
+        self.interrupted_banner = QFrame()
+        banner = QHBoxLayout(self.interrupted_banner)
+        banner.setContentsMargins(0, 0, 0, 0)
+        self.interrupted_label = QLabel()
+        self.interrupted_label.setObjectName("AdminNotice")
+        self.interrupted_label.setWordWrap(True)
+        banner.addWidget(self.interrupted_label, 1)
+        review = QPushButton("Review it")
+        review.setObjectName("PrimaryBtn")
+        review.clicked.connect(self.open_choose)
+        banner.addWidget(review)
+        self.interrupted_banner.hide()
+        card.layout.addWidget(self.interrupted_banner)
+        self.undo_choice = self._choice("↩  Undo a recent change",
+                                        "Something stopped working or looks different after using Ghosty Tools.",
+                                        self.open_choose)
+        card.layout.addWidget(self.undo_choice)
+        card.layout.addWidget(self._choice("🛡  Check my safety backups",
+                                           "Make sure Ghosty is able to undo its changes if you need it to.",
+                                           self.check_health))
+        card.layout.addWidget(self._choice("🔧  Open advanced tools",
+                                           "Full recovery history and controls, for technical users.",
+                                           lambda: self.centre.set_mode(advanced=True)))
+        return card
+
+    def _choose_page(self):
+        card, _title, self.choose_text = self._card(
+            "Step 1 of 3", "Which change do you want to undo?",
+            "These are the changes Ghosty has made, newest first. Pick the one you think caused the problem — "
+            "if you're not sure, it's usually the most recent one.")
+        self.change_list = QListWidget()
+        self.change_list.setObjectName("GuidedChanges")
+        self.change_list.setMinimumHeight(220)
+        self.change_list.setWordWrap(True)
+        self.change_list.setSpacing(4)
+        self.change_list.itemSelectionChanged.connect(
+            lambda: self.next_button.setEnabled(bool(self.change_list.selectedItems())))
+        self.change_list.itemDoubleClicked.connect(lambda _item: self.open_review())
+        card.layout.addWidget(self.change_list, 1)
+        back = QPushButton("Back")
+        back.clicked.connect(lambda: self.show_page(self.START))
+        self.next_button = QPushButton("Next")
+        self.next_button.setObjectName("PrimaryBtn")
+        self.next_button.setEnabled(False)
+        self.next_button.clicked.connect(self.open_review)
+        card.layout.addLayout(self._buttons(back, None, self.next_button))
+        return card
+
+    def _review_page(self):
+        card, self.review_title, self.review_text = self._card("Step 2 of 3", "Checking this change…")
+        self.review_text.setObjectName("")
+        back = QPushButton("Back")
+        back.clicked.connect(lambda: self.show_page(self.CHOOSE))
+        self.admin_button = QPushButton("Restart as administrator")
+        self.admin_button.clicked.connect(self.restart_as_admin)
+        self.undo_button = QPushButton("Undo this change")
+        self.undo_button.setObjectName("PrimaryBtn")
+        self.undo_button.clicked.connect(self.undo)
+        card.layout.addLayout(self._buttons(back, None, self.admin_button, self.undo_button))
+        return card
+
+    def _result_page(self):
+        card, self.result_title, self.result_text = self._card("Step 3 of 3", "")
+        self.result_text.setObjectName("")
+        again = QPushButton("Undo something else")
+        again.clicked.connect(self.open_choose)
+        advanced = QPushButton("Open advanced tools")
+        advanced.clicked.connect(lambda: self.centre.set_mode(advanced=True))
+        finish = QPushButton("Finish")
+        finish.setObjectName("PrimaryBtn")
+        finish.clicked.connect(lambda: self.show_page(self.START))
+        card.layout.addLayout(self._buttons(again, advanced, None, finish))
+        return card
+
+    def _health_page(self):
+        card, self.health_title, self.health_text = self._card("Safety backups", "Checking your safety backups…")
+        self.health_text.setObjectName("")
+        self.health_report = None
+        back = QPushButton("Back")
+        back.clicked.connect(lambda: self.show_page(self.START))
+        technical = QPushButton("Show technical report")
+        technical.clicked.connect(lambda: self.health_report and self.centre.show_text(
+            "Recovery Engine Health", {"value": self.health_report}, health_text))
+        card.layout.addLayout(self._buttons(back, None, technical))
+        return card
+
+    # ── data ────────────────────────────────────────────────────────────────
+    def set_records(self, rows):
+        """rows: [(record, capability, target)] as loaded by RecoveryCentre.refresh."""
+        self.rows = [(record, capability) for record, capability, _target in rows if can_undo(record)]
+        interrupted = [record for record, _capability in self.rows if change_state(record).startswith("Interrupted")]
+        if interrupted:
+            noun = "change was" if len(interrupted) == 1 else "changes were"
+            self.interrupted_label.setText(f"⚠  {len(interrupted)} {noun} interrupted (for example by a restart or "
+                                           "power cut). Ghosty can check and put things back.")
+        self.interrupted_banner.setVisible(bool(interrupted))
+        self.change_list.clear()
+        for record, capability in self.rows:
+            state = change_state(record, capability)
+            item = QListWidgetItem(f"{change_title(record)}\n{when_text(record.get('created', ''))}  ·  {state}")
+            item.setData(Qt.ItemDataRole.UserRole, record["transaction_id"])
+            self.change_list.addItem(item)
+        if not self.rows:
+            self.choose_text.setText("Good news — there's nothing to undo. Ghosty hasn't made any changes that can "
+                                     "be put back. If something isn't working, it's probably not caused by Ghosty.")
+        else:
+            self.choose_text.setText("These are the changes Ghosty has made, newest first. Pick the one you think "
+                                     "caused the problem — if you're not sure, it's usually the most recent one.")
+        self.next_button.setEnabled(bool(self.change_list.selectedItems()))
+
+    def set_error(self, message):
+        self.rows = []
+        self.change_list.clear()
+        self.choose_text.setText("Ghosty couldn't read its recovery records right now. Try again in a moment; if it "
+                                 "keeps happening, ask someone technical to open Advanced tools. (" + message + ")")
+
+    # ── actions ─────────────────────────────────────────────────────────────
+    def open_choose(self):
+        self.show_page(self.CHOOSE)
+        self.centre.refresh()
+
+    def open_review(self):
+        items = self.change_list.selectedItems()
+        if not items:
+            return
+        self.selected_transaction = items[0].data(Qt.ItemDataRole.UserRole)
+        self.review_title.setText("Checking this change…")
+        self.review_text.setText("Ghosty is comparing your current settings with its backup. This only takes a moment.")
+        self.undo_button.setEnabled(False)
+        self.admin_button.hide()
+        self.show_page(self.REVIEW)
+        transaction = self.selected_transaction
+        self.controller.submit(lambda: self.controller.provider().assessment(transaction), self._reviewed)
+
+    def _reviewed(self, outcome):
+        if "error" in outcome:
+            self.review_title.setText("Ghosty couldn't check this change")
+            self.review_text.setText(str(outcome["error"]))
+            return
+        ok, needs_admin, explanation = undo_check_text(outcome["value"])
+        self.review_title.setText("Ready to undo this change" if ok else "This change can't be undone here")
+        self.review_text.setText(explanation + ("\n\nYour files and documents are not touched." if ok else ""))
+        self.undo_button.setEnabled(ok)
+        self.admin_button.setVisible(needs_admin)
+
+    def undo(self):
+        transaction = self.selected_transaction
+        if not transaction:
+            return
+        self.undo_button.setEnabled(False)
+        self.review_title.setText("Undoing the change…")
+        self.review_text.setText("Please keep Ghosty Tools open until this finishes.")
+        self.controller.submit(lambda: self.controller.provider().rollback(transaction, confirmed=True), self._undone)
+
+    def _undone(self, outcome):
+        if "error" in outcome:
+            ok, text = False, "The change couldn't be undone. " + str(outcome["error"])
+        else:
+            result = outcome["value"]
+            ok, text = undo_result_text(getattr(result, "status", ""), getattr(result, "message", ""))
+        self.result_title.setText("All done!" if ok else "Not quite finished")
+        self.result_text.setText(text)
+        self.show_page(self.RESULT)
+        self.centre.refresh()
+
+    def check_health(self):
+        self.health_title.setText("Checking your safety backups…")
+        self.health_text.setText("This can take a few seconds.")
+        self.health_report = None
+        self.show_page(self.HEALTH)
+        self.controller.submit(lambda: self.controller.provider().health_report(), self._health_checked)
+
+    def _health_checked(self, outcome):
+        if "error" in outcome:
+            self.health_title.setText("Ghosty couldn't check its safety backups")
+            self.health_text.setText(str(outcome["error"]))
+            return
+        self.health_report = outcome["value"]
+        tone, text = health_plain(self.health_report)
+        self.health_title.setText({"good": "✓  All good", "warning": "⚠  Needs a look",
+                                   "problem": "✗  Not working"}[tone])
+        self.health_text.setText(text)
+
+    def restart_as_admin(self):
+        if elevate_privileges(extra_args=["--open-recovery"]) is False:
+            QMessageBox.information(self, "Recovery Centre", "Windows didn't give permission, so Ghosty is still "
+                                    "running normally. Try again and choose Yes when Windows asks.")
+
+
 class RecoveryCentre(QWidget):
     def __init__(self, controller):
         super().__init__(controller.window)
         self.controller = controller
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 20, 28, 20)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(28, 20, 28, 20)
+        outer.setSpacing(16)
+        header = QHBoxLayout()
+        header.addWidget(PageHeader("Recovery Centre", "Put back changes Ghosty Tools has made."), 1)
+        self.guided_button = QPushButton("Guided help")
+        self.advanced_button = QPushButton("Advanced tools")
+        for button in (self.guided_button, self.advanced_button):
+            button.setCheckable(True)
+            header.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
+        self.guided_button.clicked.connect(lambda: self.set_mode(advanced=False))
+        self.advanced_button.clicked.connect(lambda: self.set_mode(advanced=True))
+        outer.addLayout(header)
+        self.mode_stack = QStackedWidget()
+        self.guided = GuidedRecovery(self)
+        self.mode_stack.addWidget(self.guided)
+        self.advanced = QWidget()
+        self.mode_stack.addWidget(self.advanced)
+        outer.addWidget(self.mode_stack)
+        layout = QVBoxLayout(self.advanced)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
-        layout.addWidget(PageHeader("Recovery Centre"))
         history_card = DashboardCard("Recovery history")
         self.health_label = QLabel("Checking recovery records…")
         self.health_label.setWordWrap(True)
@@ -378,6 +653,25 @@ class RecoveryCentre(QWidget):
         self.notice.setObjectName("MutedText")
         mode_card.layout.addWidget(self.notice)
         layout.addStretch()
+        settings_store = getattr(controller.window, "_app_settings", None)
+        self.set_mode(advanced=bool(isinstance(settings_store, dict) and settings_store.get("recovery_advanced")),
+                      remember=False)
+
+    def set_mode(self, advanced: bool, remember: bool = True):
+        """Guided help (default) or the full technical tools; the choice is remembered."""
+        self.mode_stack.setCurrentWidget(self.advanced if advanced else self.guided)
+        self.guided_button.setChecked(not advanced)
+        self.advanced_button.setChecked(advanced)
+        if not advanced:
+            self.guided.show_page(GuidedRecovery.START)
+        window = self.controller.window
+        store = getattr(window, "_app_settings", None)
+        if remember and isinstance(store, dict) and store.get("recovery_advanced") != advanced:
+            store["recovery_advanced"] = advanced
+            try:
+                window._save_json(window.settings_path, store)
+            except Exception:  # noqa: BLE001 - a preference, never worth an error dialog
+                logger.debug("Recovery Centre mode preference was not saved", exc_info=True)
 
     def selected(self):
         items = self.history.selectedItems()
@@ -407,8 +701,10 @@ class RecoveryCentre(QWidget):
         if "error" in outcome:
             self.health_label.setText("Recovery health: Fault — " + outcome["error"])
             self.save_settings_button.setEnabled(False)
+            self.guided.set_error(outcome["error"])
             return
         data = outcome["value"]
+        self.guided.set_records(data["rows"])
         health = data["health"]
         self.health_label.setText(f"Recovery health: {health['status']} · Storage: {float(data['bytes']) / 1048576:.2f} MB\n" +
                                  "; ".join(health["issues"]))

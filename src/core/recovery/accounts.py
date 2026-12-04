@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+import os
 import re
 import time
 from typing import Any
@@ -278,21 +279,26 @@ class AccountPasswordHandler(AccountHandler):
 def account_findings(inventory):
     """Report policy/configuration evidence, never guess whether a password is blank."""
     findings = []
+    current_user = (os.environ.get("USERNAME") or os.environ.get("USER") or "").casefold()
     administrators = [row for row in inventory["accounts"] if row["administrator"] and row["enabled"]]
     for row in inventory["accounts"]:
+        if not row["enabled"]:
+            # A disabled account can't be used to sign in, so its password and logon details aren't a risk.
+            # Windows ships several (Guest, DefaultAccount, WDAGUtilityAccount, the built-in Administrator).
+            continue
         reasons = []
         if len(administrators) > 1 and row in administrators:
             reasons.append(("Administrator membership: review whether needed", "Low"))
-        if not row["enabled"]:
-            reasons.append(("Account is disabled", "Low"))
         if row.get("last_logon") is None:
-            reasons.append(("No local last-logon record (usage is unknown)", "Low"))
-        elif row["administrator"]:
-            days = (datetime.now(timezone.utc) - datetime.fromisoformat(row["last_logon"])).days
-            if days >= 90:
-                reasons.append((f"Administrator last recorded logon was {days} days ago", "Medium"))
-        if row.get("password_last_set") is None:
-            reasons.append(("No password-set timestamp is available", "Medium"))
+            # Microsoft accounts often have no local logon record, so never flag the account in use right now.
+            in_use = row["name"].casefold() == current_user
+            if row["administrator"] and not in_use:  # an admin account nobody seems to use is worth a look
+                reasons.append(("Administrator account has no recorded logon (usage is unknown)", "Low"))
+        else:
+            if row["administrator"]:
+                days = (datetime.now(timezone.utc) - datetime.fromisoformat(row["last_logon"])).days
+                if days >= 90:
+                    reasons.append((f"Administrator last recorded logon was {days} days ago", "Medium"))
         if not row["password_required"]:
             reasons.append(("Password not required by account policy; blank password status is unknown", "Medium"))
         for message, severity in reasons:

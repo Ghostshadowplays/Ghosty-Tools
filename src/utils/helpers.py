@@ -103,18 +103,26 @@ def is_admin():
         except AttributeError:
             return False
 
-def elevate_privileges():
-    """Attempt to elevate privileges (restart the app with root/admin rights)."""
+def elevate_privileges(extra_args=()):
+    """Attempt to elevate privileges (restart the app with root/admin rights).
+
+    ``extra_args`` are passed to the new instance (for example ``--open-maintenance``
+    to reopen the screen that asked for elevation).  Returns False, and keeps this
+    instance running, when the user declines the Windows permission prompt.
+    """
     import subprocess
+
+    restart_args = [arg for arg in sys.argv[1:] if arg not in ("--after-elevation", *extra_args)]
+    restart_args += ["--after-elevation", *extra_args]
 
     if sys.platform == 'win32':
         import ctypes
         if getattr(sys, 'frozen', False):
             executable = sys.executable
-            params = ' '.join([f'"{arg}"' for arg in sys.argv[1:]])
+            params = ' '.join([f'"{arg}"' for arg in restart_args])
         else:
             executable = sys.executable
-            params = ' '.join([f'"{sys.argv[0]}"'] + [f'"{arg}"' for arg in sys.argv[1:]])
+            params = ' '.join([f'"{sys.argv[0]}"'] + [f'"{arg}"' for arg in restart_args])
 
         try:
             for key in list(os.environ.keys()):
@@ -123,17 +131,22 @@ def elevate_privileges():
             if 'PATH' in os.environ:
                 paths = os.environ['PATH'].split(os.pathsep)
                 os.environ['PATH'] = os.pathsep.join([p for p in paths if '_MEI' not in p])
-            ctypes.windll.shell32.ShellExecuteW(None, "runas", executable, params, None, 1)
+            result = ctypes.windll.shell32.ShellExecuteW(None, "runas", executable, params, None, 1)
         except Exception as e:
             logger.error(f"Failed to elevate privileges: {e}")
+            return False
+        if result <= 32:
+            # 5 = access denied / the user chose "No" on the UAC prompt: keep this instance open.
+            logger.info(f"Elevation was not started (ShellExecuteW returned {result})")
+            return False
         sys.exit()
 
     else:
         # Linux / macOS — relaunch with pkexec (preferred) or sudo
         if getattr(sys, 'frozen', False):
-            cmd = [sys.executable] + sys.argv[1:]
+            cmd = [sys.executable] + restart_args
         else:
-            cmd = [sys.executable] + sys.argv
+            cmd = [sys.executable, sys.argv[0]] + restart_args
 
         import shutil
         if sys.platform == 'darwin':

@@ -81,10 +81,10 @@ class _DropZoneFrame(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAcceptDrops(True)
-        self.setMinimumHeight(64)
+        self.setMinimumHeight(48)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setObjectName("ExeDropZone")
-        lbl = QLabel("Drop game .exe here", self)
+        lbl = QLabel("…or drag a game's .exe file here", self)
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl.setObjectName("MutedText")
         lay = QVBoxLayout(self)
@@ -1360,45 +1360,67 @@ class GhostyTool(QMainWindow):
         self.refresh_disk_list()
 
     def setup_security_page(self):
+        from src.gui.security_view import FindingDetails, ResultsList, SummaryTiles
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 20, 28, 20)
         layout.setSpacing(16)
 
-        header = PageHeader("Security Scan", "Analyze your system for security risks and vulnerabilities.")
+        header = PageHeader("Security Scan", "Check your PC for security risks, with plain-English fixes.")
         layout.addWidget(header)
 
-        scan_card = DashboardCard("SCAN RESULTS")
-        self.security_list = QListWidget()
-        self.security_list.itemDoubleClicked.connect(self._on_security_item_action)
-        scan_card.layout.addWidget(self.security_list)
-
-        hint_label = QLabel("Double-click an item to take action on it.")
-        hint_label.setObjectName("MutedText")
-        scan_card.layout.addWidget(hint_label)
-
-        scan_btn = QPushButton("Run Security Scan")
-        scan_btn.setFixedHeight(45)
-        scan_btn.setObjectName("PrimaryBtn")
-        scan_btn.clicked.connect(self.run_security_scan)
+        overview = DashboardCard("OVERVIEW")
+        self.security_summary = SummaryTiles()
+        overview.layout.addWidget(self.security_summary)
         actions = QHBoxLayout()
         actions.setSpacing(8)
-        actions.addWidget(scan_btn)
-
+        self.security_scan_btn = QPushButton("Run Security Scan")
+        self.security_scan_btn.setFixedHeight(40)
+        self.security_scan_btn.setObjectName("PrimaryBtn")
+        self.security_scan_btn.clicked.connect(self.run_security_scan)
+        actions.addWidget(self.security_scan_btn)
         account_button = QPushButton("Account Management")
+        account_button.setFixedHeight(40)
         account_button.setVisible(sys.platform == "win32")
         account_button.clicked.connect(self.show_account_management)
         actions.addWidget(account_button)
         actions.addStretch()
-        scan_card.layout.addLayout(actions)
-        layout.addWidget(scan_card)
+        overview.layout.addLayout(actions)
+        layout.addWidget(overview)
 
-
-        layout.addStretch()
+        results = DashboardCard("RESULTS")
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.security_list = ResultsList()
+        self.security_list.setMinimumWidth(380)
+        self.security_list.itemDoubleClicked.connect(self._on_security_item_action)
+        self.security_list.currentItemChanged.connect(lambda *_: self._show_security_details())
+        splitter.addWidget(self.security_list)
+        self.security_details = FindingDetails()
+        self.security_details.setMinimumWidth(300)
+        self.security_details.fix_requested.connect(
+            lambda: self.security_list.currentItem() and self._on_security_item_action(self.security_list.currentItem()))
+        self.security_details.ask_ai_requested.connect(self._ask_ai_about_security)
+        splitter.addWidget(self.security_details)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 2)
+        splitter.setMinimumHeight(420)
+        results.layout.addWidget(splitter, 1)
+        layout.addWidget(results, 1)
         self.content_stack.addWidget(page)
+
+    def _show_security_details(self):
+        from src.core.security_findings import Finding
+        item = self.security_list.currentItem()
+        data = item.data(Qt.ItemDataRole.UserRole + 1) if item else None
+        level = Finding(**data).urgency if data else "grey"
+        self.security_details.show_finding(data, level, self.ai_buttons_enabled())
 
     def run_security_scan(self):
         self.security_list.clear()
+        self.security_details.show_finding(None)
+        self.security_summary.show_scanning()
+        self.security_scan_btn.setEnabled(False)
+        self.security_scan_btn.setText("Scanning…")
         self.log_signal.emit("Initializing security scan...", "info")
         self.scan_worker = SecurityScanWorker()
         self.scan_worker.output.connect(self.log_to_terminal)
@@ -1420,25 +1442,20 @@ class GhostyTool(QMainWindow):
         self._account_management.open_account(sid if isinstance(sid, str) else None)
 
     def _on_security_scan_finished(self, issues):
+        self.security_scan_btn.setEnabled(True)
+        self.security_scan_btn.setText("Run Security Scan")
         if not issues:
+            self.security_summary.show_empty()
+            self.security_summary.headline.setText("The scan didn't return any results. Try again, or run Ghosty "
+                                                   "as administrator for a fuller check.")
             self.log_signal.emit("Security scan failed or returned no results.", "error")
             return
 
-        from src.core.security_findings import describe, findings_from_report, summary
+        from src.core.security_findings import findings_from_report, summary
         findings = findings_from_report(issues, sys.platform)
-        for finding in findings:
-            action_key = finding.action_key
-            label = finding.severity if finding.status == "issue" else (
-                "Pass" if finding.status == "pass" else "Unavailable")
-            prefix = "[>] " if action_key else "[ ] "
-            item = QListWidgetItem(f"{prefix}[{label}] {finding.name}")
-            item.setData(Qt.ItemDataRole.UserRole, action_key)
-            item.setData(Qt.ItemDataRole.UserRole + 1, finding.data())
-            tip = describe(finding)
-            tip += "\n\nDouble-click to review and take action." if action_key else "\n\nDouble-click for details."
-            item.setToolTip(tip)
-
-            self.security_list.addItem(item)
+        levels = self.security_list.show_findings(findings)
+        self.security_summary.show_counts(levels)
+        self._show_security_details()
 
         self._session_last_security_findings = [finding.data() for finding in findings]
         self._session_last_security_results = list(issues)
@@ -3737,6 +3754,10 @@ class GhostyTool(QMainWindow):
         self._s_startup_page.setCurrentIndex(max(0, startup_row))
         self._s_startup_page.currentIndexChanged.connect(self._save_general_settings)
         preferences.addRow(startup_label, self._s_startup_page)
+        for combo in (self._s_alert_interval, self._s_startup_page):
+            combo.setMinimumWidth(220)
+            combo.setMaximumWidth(320)  # short choices don't need the full page width
+        preferences.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
         general_card.layout.addLayout(preferences)
 
         layout.addWidget(general_card)
@@ -3781,184 +3802,635 @@ class GhostyTool(QMainWindow):
 
             layout.addWidget(startup_card)
 
+        layout.addWidget(self._build_ai_summary_card())
+
         layout.addStretch()
-        self.content_stack.addWidget(page)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(page)
+        self.content_stack.addWidget(scroll)
+
+    # ── AI Assistant ─────────────────────────────────────────────────────
+    def _build_ai_summary_card(self):
+        """Compact card on the Settings page; the full AI options live in their own window."""
+        card = DashboardCard("AI ASSISTANT")
+        note = QLabel("Get help from AI with problems Ghosty Tools finds. Nothing runs on your computer "
+                      "until you approve it.")
+        note.setWordWrap(True)
+        note.setObjectName("MutedText")
+        card.layout.addWidget(note)
+        self._s_ai_summary = QLabel()
+        self._s_ai_summary.setWordWrap(True)
+        card.layout.addWidget(self._s_ai_summary)
+        buttons = QHBoxLayout()
+        settings_btn = QPushButton("AI settings…")
+        settings_btn.setFixedHeight(36)
+        settings_btn.clicked.connect(self.show_ai_settings)
+        buttons.addWidget(settings_btn)
+        open_btn = QPushButton("Open AI Assistant")
+        open_btn.setObjectName("PrimaryBtn")
+        open_btn.setFixedHeight(36)
+        open_btn.clicked.connect(lambda: self.open_ai_assistant())
+        buttons.addWidget(open_btn)
+        buttons.addStretch()
+        card.layout.addLayout(buttons)
+        self._refresh_ai_summary()
+        return card
+
+    def _refresh_ai_summary(self):
+        label = getattr(self, "_s_ai_summary", None)
+        if label is None:
+            return
+        from src.core.ai_assistant import PROVIDER_CHOICES, load_api_key
+        settings = self._app_settings
+        choice = settings.get("ai_provider", "claude")
+        name = dict(PROVIDER_CHOICES).get(choice, choice)
+        if choice == "ollama":
+            model = settings.get("ai_ollama_model", "")
+            detail = f"model {model}" if model else "no model chosen yet"
+            ready = bool(model)
+        elif choice == "openai_compat":
+            model, url = settings.get("ai_compat_model", ""), settings.get("ai_compat_url", "")
+            detail = f"model {model}" if model and url else "service not set up yet"
+            ready = bool(model and url)
+        else:
+            ready = bool(load_api_key() or os.environ.get("ANTHROPIC_API_KEY"))
+            detail = "API key saved" if ready else "no API key saved yet"
+        colour = "#3ecf6e" if ready else "#f5a623"
+        label.setText(f'<span style="color:{colour}">●</span> Using <b>{name}</b> · {detail}')
+
+    def _build_ai_settings_card(self):
+        from src.core.ai_assistant import PROVIDER_CHOICES
+        from src.core.ai_providers import COMPAT_PRESETS, OLLAMA_DEFAULT_URL, OLLAMA_DOWNLOAD_URL
+
+        card = DashboardCard("AI ASSISTANT")
+        note = QLabel("Get help from AI with problems Ghosty Tools finds. The AI can look into the issue and "
+                      "suggest commands, but nothing runs on your computer until you approve it.")
+        note.setWordWrap(True)
+        note.setObjectName("MutedText")
+        card.layout.addWidget(note)
+
+        provider_form = QFormLayout()
+        self._s_ai_provider = QComboBox()
+        for key, label in PROVIDER_CHOICES:
+            self._s_ai_provider.addItem(label, key)
+        self._s_ai_provider.setCurrentIndex(max(0, self._s_ai_provider.findData(
+            self._app_settings.get("ai_provider", "claude"))))
+        self._s_ai_provider.currentIndexChanged.connect(self._on_ai_provider_changed)
+        provider_form.addRow("AI provider:", self._s_ai_provider)
+        card.layout.addLayout(provider_form)
+
+        def muted(text):
+            label = QLabel(text.replace("<a href=", '<a style="color:#b388ff" href='))
+            label.setWordWrap(True)
+            label.setObjectName("MutedText")
+            label.setOpenExternalLinks(True)
+            return label
+
+        def key_row(name, placeholder):
+            row = QHBoxLayout()
+            field = QLineEdit()
+            field.setEchoMode(QLineEdit.EchoMode.Password)
+            field.setPlaceholderText(placeholder)
+            field.returnPressed.connect(lambda: self._save_ai_key(name))
+            row.addWidget(field, 1)
+            save = QPushButton("Save key")
+            save.clicked.connect(lambda: self._save_ai_key(name))
+            row.addWidget(save)
+            remove = QPushButton("Remove key")
+            remove.clicked.connect(lambda: self._remove_ai_key(name))
+            row.addWidget(remove)
+            return row, field
+
+        self._s_ai_pages = QStackedWidget()
+
+        # Claude
+        claude_page = QWidget()
+        claude_layout = QVBoxLayout(claude_page)
+        claude_layout.setContentsMargins(0, 0, 0, 0)
+        claude_layout.addWidget(muted(
+            "The most capable option. Uses your own Anthropic API key — create one in the Claude Console at "
+            "platform.claude.com. Usage is billed to that account; a Claude Pro or Max subscription can't be "
+            "used here. Issue details and approved command output are sent to Anthropic."))
+        self._s_ai_status = muted("")
+        claude_layout.addWidget(self._s_ai_status)
+        row, self._s_ai_key = key_row("claude", "Paste your Anthropic API key (sk-ant-…)")
+        claude_layout.addLayout(row)
+        self._s_ai_pages.addWidget(claude_page)
+
+        # Ollama
+        ollama_page = QWidget()
+        ollama_layout = QVBoxLayout(ollama_page)
+        ollama_layout.setContentsMargins(0, 0, 0, 0)
+        ollama_layout.addWidget(muted(
+            "Free. Runs an AI model on this PC with Ollama, so nothing leaves your computer. Local models "
+            "make more mistakes than Claude, so read each command before approving it."))
+        self._s_ollama_status = muted("")
+        ollama_layout.addWidget(self._s_ollama_status)
+        ollama_form = QFormLayout()
+        self._s_ollama_url = QLineEdit(self._app_settings.get("ai_ollama_url") or OLLAMA_DEFAULT_URL)
+        self._s_ollama_url.editingFinished.connect(self._save_ai_settings)
+        ollama_form.addRow("Ollama address:", self._s_ollama_url)
+        model_row = QHBoxLayout()
+        self._s_ollama_model = QComboBox()
+        self._s_ollama_model.setEditable(True)
+        self._s_ollama_model.setMinimumWidth(220)
+        saved_model = self._app_settings.get("ai_ollama_model", "")
+        if saved_model:
+            self._s_ollama_model.addItem(saved_model)
+        self._s_ollama_model.setCurrentText(saved_model)
+        self._s_ollama_model.activated.connect(lambda _index: self._save_ai_settings())
+        self._s_ollama_model.lineEdit().editingFinished.connect(self._save_ai_settings)
+        self._s_ollama_model.currentTextChanged.connect(lambda _text: self._update_ollama_fit())
+        model_row.addWidget(self._s_ollama_model, 1)
+        refresh = QPushButton("Refresh models")
+        refresh.clicked.connect(self._refresh_ollama_models)
+        model_row.addWidget(refresh)
+        ollama_form.addRow("Model:", model_row)
+        ollama_layout.addLayout(ollama_form)
+        self._s_ollama_fit = muted("")
+        self._s_ollama_fit.setStyleSheet("color:#f5a623;")
+        self._s_ollama_fit.hide()
+        ollama_layout.addWidget(self._s_ollama_fit)
+        advice_row = QHBoxLayout()
+        self._s_ollama_advice = muted("")
+        advice_row.addWidget(self._s_ollama_advice, 1)
+        self._s_ollama_pull_btn = QPushButton("Download")
+        self._s_ollama_pull_btn.hide()
+        self._s_ollama_pull_btn.clicked.connect(self._pull_recommended_model)
+        advice_row.addWidget(self._s_ollama_pull_btn, 0, Qt.AlignmentFlag.AlignTop)
+        ollama_layout.addLayout(advice_row)
+        ollama_layout.addWidget(muted(
+            f'<a href="{OLLAMA_DOWNLOAD_URL}">Download Ollama</a> · Other models can be downloaded from a '
+            'terminal with <code>ollama pull &lt;name&gt;</code>, then click Refresh models.'))
+        self._s_ai_pages.addWidget(ollama_page)
+
+        # OpenAI-compatible services
+        compat_page = QWidget()
+        compat_layout = QVBoxLayout(compat_page)
+        compat_layout.setContentsMargins(0, 0, 0, 0)
+        compat_layout.addWidget(muted(
+            "Any service with an OpenAI-compatible API, such as Groq, OpenRouter or Google Gemini. Several have "
+            "free tiers with low rate limits, and some free tiers may use what you send to improve their "
+            "models — check the service's terms. Local servers such as LM Studio also work."))
+        compat_form = QFormLayout()
+        self._s_compat_preset = QComboBox()
+        self._s_compat_preset.addItem("Choose a service…", "")
+        for name, url in COMPAT_PRESETS.items():
+            self._s_compat_preset.addItem(name, url)
+        self._s_compat_preset.activated.connect(self._apply_compat_preset)
+        compat_form.addRow("Preset:", self._s_compat_preset)
+        self._s_compat_url = QLineEdit(self._app_settings.get("ai_compat_url", ""))
+        self._s_compat_url.setPlaceholderText("https://…/v1")
+        self._s_compat_url.editingFinished.connect(self._save_ai_settings)
+        compat_form.addRow("Service address:", self._s_compat_url)
+        self._s_compat_model = QLineEdit(self._app_settings.get("ai_compat_model", ""))
+        self._s_compat_model.setPlaceholderText("Model name exactly as the service lists it")
+        self._s_compat_model.editingFinished.connect(self._save_ai_settings)
+        compat_form.addRow("Model:", self._s_compat_model)
+        compat_layout.addLayout(compat_form)
+        self._s_compat_status = muted("")
+        compat_layout.addWidget(self._s_compat_status)
+        row, self._s_compat_key = key_row("compat", "Paste the service's API key (leave empty for local servers)")
+        compat_layout.addLayout(row)
+        self._s_ai_pages.addWidget(compat_page)
+
+        card.layout.addWidget(self._s_ai_pages)
+
+        self._s_ai_buttons = QCheckBox("Show “Ask AI” buttons on security findings and maintenance results")
+        self._s_ai_buttons.setChecked(self._app_settings.get("ai_ask_buttons", True))
+        self._s_ai_buttons.stateChanged.connect(self._save_ai_settings)
+        card.layout.addWidget(self._s_ai_buttons)
+
+        self._s_ai_pages.setCurrentIndex(self._s_ai_provider.currentIndex())
+        self._refresh_ai_status()
+        if self._s_ai_provider.currentData() == "ollama":
+            QTimer.singleShot(0, self._refresh_ollama_models)
+        return card
+
+    def _on_ai_provider_changed(self, index):
+        self._s_ai_pages.setCurrentIndex(index)
+        self._save_ai_settings()
+        if self._s_ai_provider.currentData() == "ollama":
+            self._refresh_ollama_models()
+
+    def _apply_compat_preset(self, index):
+        url = self._s_compat_preset.itemData(index)
+        if url:
+            self._s_compat_url.setText(url)
+            self._save_ai_settings()
+
+    def _refresh_ollama_models(self):
+        from src.gui.ai_assistant import OllamaModelsWorker
+        if getattr(self, "_ollama_models_worker", None) and self._ollama_models_worker.isRunning():
+            return
+        self._s_ollama_status.setText("Looking for Ollama…")
+        self._ollama_models_worker = OllamaModelsWorker(self._s_ollama_url.text().strip(), self)
+        self._ollama_models_worker.done.connect(self._on_ollama_models)
+        self._ollama_models_worker.start()
+
+    def _on_ollama_models(self, models, error):
+        from src.core.ai_providers import OLLAMA_DOWNLOAD_URL, find_ollama_app, pick_ollama_model
+        worker = getattr(self, "_ollama_models_worker", None)
+        self._ollama_sizes = dict(getattr(worker, "sizes", {}) or {})
+        self._ollama_hardware = (getattr(worker, "vram_gb", None), getattr(worker, "ram_gb", None))
+        self._show_ollama_advice(models, running=not error)
+        if error:
+            if find_ollama_app():
+                self._s_ollama_status.setText(
+                    "Ollama is installed but Ghosty couldn't start it. Open Ollama from the Start menu, wait a few "
+                    "seconds, then click Refresh models.")
+            else:
+                self._s_ollama_status.setText(
+                    f'Ollama isn\'t installed. <a style="color:#b388ff" href="{OLLAMA_DOWNLOAD_URL}">Download '
+                    'Ollama</a>, install it, '
+                    "then click Refresh models.")
+            return
+        typed = self._s_ollama_model.currentText().strip()
+        current = pick_ollama_model(typed, models, getattr(self, "_ollama_recommended", None))
+        self._s_ollama_model.blockSignals(True)
+        self._s_ollama_model.clear()
+        self._s_ollama_model.addItems(models)
+        self._s_ollama_model.setCurrentText(current)
+        self._s_ollama_model.blockSignals(False)
+        self._save_ai_settings()
+        if models:
+            note = (f" “{typed}” isn't a downloaded model, so Ghosty switched to {current}."
+                    if typed and typed != current else "")
+            count = f"{len(models)} model downloaded" if len(models) == 1 else f"{len(models)} models downloaded"
+            self._s_ollama_status.setText(f"Ollama is running · {count}.{note}")
+        else:
+            self._s_ollama_status.setText("Ollama is running but no models are downloaded yet. Open a terminal "
+                                          "and run <code>ollama pull qwen3:8b</code>, then click Refresh models.")
+
+    def _show_ollama_advice(self, models, running=True):
+        from src.core.ai_providers import recommend_ollama_model
+        vram, ram = getattr(self, "_ollama_hardware", (None, None))
+        model, reason = recommend_ollama_model(vram, ram)
+        self._ollama_recommended = model
+        pulling = getattr(self, "_ollama_pull_worker", None)
+        if pulling is not None and pulling.isRunning():
+            return
+        if model is None:
+            self._s_ollama_advice.setText(f"<b>Local AI isn't a good fit here:</b> {reason}.")
+            self._s_ollama_pull_btn.hide()
+        elif model in models:
+            self._s_ollama_advice.setText(f"<b>Recommended for this PC:</b> {model} — {reason}. It's downloaded.")
+            self._s_ollama_pull_btn.hide()
+        else:
+            self._s_ollama_advice.setText(f"<b>Recommended for this PC:</b> {model} — {reason}.")
+            self._s_ollama_pull_btn.setText(f"Download {model}")
+            self._s_ollama_pull_btn.setVisible(running)
+        self._update_ollama_fit()
+
+    def _update_ollama_fit(self):
+        label = getattr(self, "_s_ollama_fit", None)
+        if label is None:
+            return
+        from src.core.ai_providers import model_fit_warning
+        vram, ram = getattr(self, "_ollama_hardware", (None, None))
+        size = getattr(self, "_ollama_sizes", {}).get(self._s_ollama_model.currentText().strip(), 0)
+        warning = model_fit_warning(size, vram, ram)
+        label.setText(warning)
+        label.setVisible(bool(warning))
+
+    def _pull_recommended_model(self):
+        from src.gui.ai_assistant import OllamaPullWorker
+        model = getattr(self, "_ollama_recommended", None)
+        if not model:
+            return
+        self._s_ollama_pull_btn.setEnabled(False)
+        self._s_ollama_advice.setText(f"Starting download of {model}…")
+        worker = OllamaPullWorker(self._s_ollama_url.text().strip(), model, self)
+        worker.progress.connect(self._s_ollama_advice.setText)
+        worker.done.connect(self._on_model_pulled)
+        self._ollama_pull_worker = worker
+        worker.start()
+        self.log_activity(f"AI Assistant: downloading Ollama model {model}")
+
+    def _on_model_pulled(self, model, error):
+        self._s_ollama_pull_btn.setEnabled(True)
+        if error:
+            self._s_ollama_advice.setText(f"The download didn't finish: {error}")
+            return
+        self.log_activity(f"AI Assistant: downloaded Ollama model {model}")
+        self._s_ollama_model.setCurrentText(model)  # select it; the refresh keeps it because it's installed now
+        self._save_ai_settings()
+        self._refresh_ollama_models()
+
+    def _refresh_ai_status(self):
+        from src.core.ai_assistant import load_api_key, mask_key
+        storage = "encrypted for your Windows account" if sys.platform == "win32" else "readable only by your user"
+        key = load_api_key()
+        if key:
+            self._s_ai_status.setText(f"Key saved: {mask_key(key)} ({storage}).")
+        elif os.environ.get("ANTHROPIC_API_KEY"):
+            self._s_ai_status.setText("No key saved here; the ANTHROPIC_API_KEY environment variable will be used.")
+        else:
+            self._s_ai_status.setText("No API key saved yet.")
+        compat_key = load_api_key(name="compat")
+        self._s_compat_status.setText(f"Key saved: {mask_key(compat_key)} ({storage})." if compat_key
+                                      else "No key saved (fine for local servers).")
+
+    def _save_ai_key(self, name="claude"):
+        from src.core.ai_assistant import save_api_key
+        field = self._s_ai_key if name == "claude" else self._s_compat_key
+        key = field.text().strip()
+        if not key:
+            return
+        if name == "claude" and not key.startswith("sk-ant-"):
+            reply = QMessageBox.question(self, "AI Assistant",
+                                         "That doesn't look like an Anthropic API key (they start with “sk-ant-”). "
+                                         "Save it anyway?")
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            save_api_key(key, name=name)
+        except Exception as error:
+            QMessageBox.warning(self, "AI Assistant", f"The key could not be saved: {error}")
+            return
+        field.clear()
+        self._refresh_ai_status()
+        self._ai_settings_changed()
+        self.log_activity("AI Assistant: API key saved")
+
+    def _remove_ai_key(self, name="claude"):
+        from src.core.ai_assistant import clear_api_key
+        clear_api_key(name=name)
+        self._refresh_ai_status()
+        self._ai_settings_changed()
+        self.log_activity("AI Assistant: API key removed")
+
+    def _save_ai_settings(self):
+        self._app_settings["ai_provider"] = self._s_ai_provider.currentData()
+        self._app_settings["ai_ollama_url"] = self._s_ollama_url.text().strip()
+        self._app_settings["ai_ollama_model"] = self._s_ollama_model.currentText().strip()
+        self._app_settings["ai_compat_url"] = self._s_compat_url.text().strip()
+        self._app_settings["ai_compat_model"] = self._s_compat_model.text().strip()
+        self._app_settings["ai_ask_buttons"] = self._s_ai_buttons.isChecked()
+        self._save_json(self.settings_path, self._app_settings)
+        self._ai_settings_changed()
+
+    def _ai_settings_changed(self):
+        self._apply_ai_button_visibility()
+        self._refresh_ai_summary()
+        dialog = getattr(self, "_ai_assistant", None)
+        if dialog is not None:
+            dialog.refresh_provider()
+
+    def show_ai_settings(self):
+        """Open the AI Assistant settings window (built on first use)."""
+        dialog = getattr(self, "_ai_settings_dialog", None)
+        if dialog is None:
+            dialog = QDialog(self)
+            dialog.setWindowTitle("AI Assistant settings")
+            dialog.setMinimumWidth(640)
+            layout = QVBoxLayout(dialog)
+            layout.setContentsMargins(16, 16, 16, 16)
+            layout.addWidget(self._build_ai_settings_card())
+            buttons = QHBoxLayout()
+            buttons.addStretch()
+            open_btn = QPushButton("Open AI Assistant")
+            open_btn.setObjectName("PrimaryBtn")
+            open_btn.clicked.connect(lambda: (dialog.close(), self.open_ai_assistant()))
+            buttons.addWidget(open_btn)
+            close_btn = QPushButton("Done")
+            close_btn.clicked.connect(dialog.close)
+            buttons.addWidget(close_btn)
+            layout.addLayout(buttons)
+            self._ai_settings_dialog = dialog
+        elif self._s_ai_provider.currentData() == "ollama":
+            self._refresh_ollama_models()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+
+    def ai_buttons_enabled(self) -> bool:
+        return bool(self._app_settings.get("ai_ask_buttons", True))
+
+    def _apply_ai_button_visibility(self):
+        if getattr(self, "security_details", None) is not None:
+            self._show_security_details()
+
+    def open_ai_assistant(self, title=None, context=None):
+        from src.gui.ai_assistant import AIAssistantDialog
+        if getattr(self, "_ai_assistant", None) is None:
+            self._ai_assistant = AIAssistantDialog(self)
+        dialog = self._ai_assistant
+        if title and context:
+            dialog.ask_about(title, context)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _ask_ai_about_security(self):
+        item = self.security_list.currentItem()
+        finding = item.data(Qt.ItemDataRole.UserRole + 1) if item else None
+        if not finding:
+            QMessageBox.information(self, "Ask AI", "Select a scan result first.")
+            return
+        from src.core.ai_assistant import finding_context
+        self.open_ai_assistant(finding.get("name", "Security finding"), finding_context(finding))
 
     # ------------------------------------------------------------------ #
     def setup_gaming_page(self):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 20, 28, 20)
         layout.setSpacing(16)
 
-        header = PageHeader("Gaming", "Optimise your system for gaming and check game compatibility.")
+        header = PageHeader("Gaming", "See how your games run, tune Windows for play, and check whether a game "
+                                      "will run on this PC.")
         layout.addWidget(header)
 
-        # ── Gaming Mode card ──────────────────────────────────────────────
-        gm_card = DashboardCard("GAMING MODE")
+        from PyQt6.QtWidgets import QTabWidget
+        tabs = QTabWidget()
+        tabs.setObjectName("GamingTabs")
+        tabs.setDocumentMode(True)
+        tabs.setStyleSheet("QTabWidget#GamingTabs::pane { border: none; } "
+                           "QTabWidget#GamingTabs > QTabBar { border: none; }")
+        tabs.tabBar().setDrawBase(False)
+        self.gaming_tabs = tabs
 
+        def tab_page():
+            holder = QWidget()
+            holder_layout = QVBoxLayout(holder)
+            holder_layout.setContentsMargins(0, 14, 0, 0)
+            holder_layout.setSpacing(14)
+            return holder, holder_layout
+
+        # ── Tab 1: performance reports ────────────────────────────────────
+        from src.gui.game_monitor import GamePerformanceCard
+        reports_tab, reports_layout = tab_page()
+        self.game_card = GamePerformanceCard(self)
+        reports_layout.addWidget(self.game_card)
+        reports_layout.addStretch()
+        tabs.addTab(reports_tab, "Performance reports")
+        if self._app_settings.get("game_monitor_enabled", True):
+            QTimer.singleShot(4000, self._start_game_watcher)  # after start-up, so launch stays quick
+        else:
+            self.game_card.set_status("Off — turn on “Watch for games” to get a report after each game.")
+
+        # ── Tab 2: Gaming Mode ────────────────────────────────────────────
+        mode_tab, mode_layout = tab_page()
+        gm_card = DashboardCard("")
+        status_row = QHBoxLayout()
         self._gaming_status_lbl = QLabel()
+        self._gaming_status_lbl.setStyleSheet("font-size:15px; font-weight:600;")
         self._update_gaming_status_label()
-        self._gaming_status_lbl.setObjectName("MutedText")
-        gm_card.layout.addWidget(self._gaming_status_lbl)
-
+        status_row.addWidget(self._gaming_status_lbl)
+        status_row.addStretch()
+        gm_card.layout.addLayout(status_row)
+        summary = QLabel("Turns on Windows Game Mode, stops background game recording and gives games priority "
+                         "for the graphics card and processor. One click puts everything back.")
+        summary.setObjectName("MutedText")
+        summary.setWordWrap(True)
+        gm_card.layout.addWidget(summary)
+        details_toggle = QPushButton("What exactly changes? ▸")
+        details_toggle.setFlat(True)
+        details_toggle.setStyleSheet("text-align:left; padding:0; border:none; color:#b388ff;")
+        details_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        gm_card.layout.addWidget(details_toggle, 0, Qt.AlignmentFlag.AlignLeft)
         info_lbl = QLabel(
-            "Enables Windows Game Mode, disables Game DVR capture, and applies the supported "
-            "fullscreen, GPU preference and MMCSS settings shown in the operation preview. "
-            "Windows Update services and your active power plan are preserved. "
-            "Revert restores the configuration captured before these changes."
-        )
+            "Enables Windows Game Mode, disables Game DVR capture, and applies the supported fullscreen, GPU "
+            "preference and MMCSS settings shown in the operation preview. Windows Update services and your "
+            "active power plan are preserved. Revert restores the configuration captured before these changes.")
         info_lbl.setObjectName("MutedText")
         info_lbl.setWordWrap(True)
+        info_lbl.hide()
         gm_card.layout.addWidget(info_lbl)
+        details_toggle.clicked.connect(lambda: (info_lbl.setVisible(not info_lbl.isVisible()),
+                                                details_toggle.setText("What exactly changes? ▾" if info_lbl.isVisible()
+                                                                       else "What exactly changes? ▸")))
 
-        # Admin notice — shown only when not elevated
         self._gaming_admin_notice = QLabel(
-            "Administrator privileges required.  "
-            "Click <b>Elevate to administrator</b> in the header, then reopen the Gaming page."
-        )
+            "Needs administrator rights. Click <b>Elevate to administrator</b> at the top of the window, then "
+            "come back to this tab.")
         self._gaming_admin_notice.setObjectName("AdminNotice")
         self._gaming_admin_notice.setWordWrap(True)
         self._gaming_admin_notice.setVisible(sys.platform == "win32" and not is_admin())
         gm_card.layout.addWidget(self._gaming_admin_notice)
 
-        gm_btn_row = QHBoxLayout()
-
-        _admin = sys.platform == "win32" and is_admin()
         if sys.platform != "win32":
-            platform_note = QLabel("Gaming Mode is a Windows feature. Compatibility results may not include detected VRAM on this platform.")
+            platform_note = QLabel("Gaming Mode is a Windows feature.")
             platform_note.setObjectName("MutedText")
-            platform_note.setWordWrap(True)
             gm_card.layout.addWidget(platform_note)
 
+        _admin = sys.platform == "win32" and is_admin()
+        gm_btn_row = QHBoxLayout()
         self._gaming_enable_btn = QPushButton("Enable Gaming Mode")
         self._gaming_enable_btn.setVisible(sys.platform == "win32")
-        self._gaming_enable_btn.setFixedHeight(40)
+        self._gaming_enable_btn.setFixedHeight(38)
         self._gaming_enable_btn.setEnabled(_admin)
-        self._gaming_enable_btn.setToolTip(
-            "" if _admin else "Requires administrator privileges — click Elevate in the toolbar"
-        )
+        self._gaming_enable_btn.setToolTip("" if _admin else "Requires administrator rights — click Elevate at the top")
         self._gaming_enable_btn.setObjectName("PrimaryBtn")
         self._gaming_enable_btn.clicked.connect(self._toggle_gaming_mode)
         gm_btn_row.addWidget(self._gaming_enable_btn)
-
-        self._gaming_revert_btn = QPushButton("Revert Captured Changes")
+        self._gaming_revert_btn = QPushButton("Undo Gaming Mode")
         self._gaming_revert_btn.setVisible(sys.platform == "win32")
-        self._gaming_revert_btn.setFixedHeight(40)
+        self._gaming_revert_btn.setFixedHeight(38)
         self._gaming_revert_btn.setEnabled(_admin and self._app_settings.get("gaming_mode_active", False))
-        self._gaming_revert_btn.setToolTip(
-            "" if _admin else "Requires administrator privileges — click Elevate in the toolbar"
-        )
+        self._gaming_revert_btn.setToolTip("Restores the settings captured before Gaming Mode was turned on")
         self._gaming_revert_btn.clicked.connect(self._revert_gaming_mode)
         gm_btn_row.addWidget(self._gaming_revert_btn)
-
+        gm_btn_row.addStretch()
         gm_card.layout.addLayout(gm_btn_row)
-        layout.addWidget(gm_card)
+        mode_layout.addWidget(gm_card)
+        mode_layout.addStretch()
+        tabs.addTab(mode_tab, "Gaming Mode")
 
-        # ── Game Compatibility Analyzer card ─────────────────────────────
-        compat_card = DashboardCard("GAME COMPATIBILITY ANALYZER")
-
-        compat_desc = QLabel(
-            "Type a game name below or drop its .exe onto the drop zone. "
-            "For games not in the built-in database, enter the requirements manually."
-        )
+        # ── Tab 3: will it run? ───────────────────────────────────────────
+        compat_tab, compat_layout = tab_page()
+        compat_card = DashboardCard("")
+        compat_desc = QLabel("Check a game's requirements against this PC before you buy or download it.")
         compat_desc.setObjectName("MutedText")
         compat_desc.setWordWrap(True)
         compat_card.layout.addWidget(compat_desc)
 
-        # Drop zone
-        self._game_drop_zone = _DropZoneFrame()
-        self._game_drop_zone.file_dropped.connect(self._on_game_exe_dropped)
-        compat_card.layout.addWidget(self._game_drop_zone)
-
-        # Search row
         search_row = QHBoxLayout()
         self._game_name_input = QLineEdit()
-        self._game_name_input.setPlaceholderText("Game name (e.g. Cyberpunk 2077, Elden Ring, Fortnite...)")
+        self._game_name_input.setPlaceholderText("Game name, e.g. Cyberpunk 2077, Elden Ring, Fortnite…")
         self._game_name_input.setMinimumHeight(36)
         self._game_name_input.returnPressed.connect(self._analyze_game_compat)
         search_row.addWidget(self._game_name_input)
-
-        analyze_btn = QPushButton("Analyze")
+        analyze_btn = QPushButton("Check")
         analyze_btn.setFixedHeight(36)
         analyze_btn.setObjectName("PrimaryBtn")
         analyze_btn.clicked.connect(self._analyze_game_compat)
         search_row.addWidget(analyze_btn)
         compat_card.layout.addLayout(search_row)
 
-        # System specs label
-        self._gaming_specs_lbl = QLabel("Detecting system specs...")
+        self._game_drop_zone = _DropZoneFrame()
+        self._game_drop_zone.setFixedHeight(54)
+        self._game_drop_zone.file_dropped.connect(self._on_game_exe_dropped)
+        compat_card.layout.addWidget(self._game_drop_zone)
+
+        self._gaming_specs_lbl = QLabel("Reading this PC's specs…")
         self._gaming_specs_lbl.setObjectName("MutedText")
         self._gaming_specs_lbl.setWordWrap(True)
         compat_card.layout.addWidget(self._gaming_specs_lbl)
 
-        # Manual requirements widget (shown when game not in DB)
+        # Manual requirements (shown when the game isn't in the built-in list)
         self._manual_req_widget = QWidget()
         self._manual_req_widget.hide()
         mreq_layout = QVBoxLayout(self._manual_req_widget)
         mreq_layout.setContentsMargins(0, 0, 0, 0)
         mreq_layout.setSpacing(6)
-        mreq_lbl = QLabel("Game not in database — enter requirements to compare:")
+        mreq_lbl = QLabel("This game isn't in Ghosty's list — type its requirements from the store page:")
         mreq_lbl.setObjectName("WarningText")
+        mreq_lbl.setWordWrap(True)
         mreq_layout.addWidget(mreq_lbl)
-
         mreq_grid = QGridLayout()
-        mreq_grid.setSpacing(6)
+        mreq_grid.setHorizontalSpacing(10)
+        mreq_grid.setVerticalSpacing(6)
+
         def _mf(placeholder):
-            f = QLineEdit()
-            f.setPlaceholderText(placeholder)
-            f.setFixedHeight(30)
-            return f
+            field = QLineEdit()
+            field.setPlaceholderText(placeholder)
+            field.setFixedHeight(30)
+            field.setMaximumWidth(120)
+            return field
 
-        mreq_grid.addWidget(QLabel("Min RAM (GB)"), 0, 0)
-        self._mreq_ram_min = _mf("e.g. 8")
-        mreq_grid.addWidget(self._mreq_ram_min, 0, 1)
-        mreq_grid.addWidget(QLabel("Rec RAM (GB)"), 0, 2)
-        self._mreq_ram_rec = _mf("e.g. 16")
-        mreq_grid.addWidget(self._mreq_ram_rec, 0, 3)
-
-        mreq_grid.addWidget(QLabel("Min CPU cores"), 1, 0)
-        self._mreq_cpu_min = _mf("e.g. 4")
-        mreq_grid.addWidget(self._mreq_cpu_min, 1, 1)
-        mreq_grid.addWidget(QLabel("Rec CPU cores"), 1, 2)
-        self._mreq_cpu_rec = _mf("e.g. 8")
-        mreq_grid.addWidget(self._mreq_cpu_rec, 1, 3)
-
-        mreq_grid.addWidget(QLabel("Min VRAM (GB)"), 2, 0)
-        self._mreq_vram_min = _mf("e.g. 4")
-        mreq_grid.addWidget(self._mreq_vram_min, 2, 1)
-        mreq_grid.addWidget(QLabel("Rec VRAM (GB)"), 2, 2)
-        self._mreq_vram_rec = _mf("e.g. 8")
-        mreq_grid.addWidget(self._mreq_vram_rec, 2, 3)
-
-        mreq_grid.addWidget(QLabel("Min Storage (GB)"), 3, 0)
-        self._mreq_disk_min = _mf("e.g. 50")
-        mreq_grid.addWidget(self._mreq_disk_min, 3, 1)
-        mreq_grid.addWidget(QLabel("Rec Storage (GB)"), 3, 2)
-        self._mreq_disk_rec = _mf("e.g. 50")
-        mreq_grid.addWidget(self._mreq_disk_rec, 3, 3)
-
+        mreq_grid.addWidget(QLabel(""), 0, 0)
+        for column, heading in ((1, "Minimum"), (2, "Recommended")):
+            label = QLabel(heading)
+            label.setObjectName("MutedText")
+            mreq_grid.addWidget(label, 0, column)
+        rows = (("RAM (GB)", "_mreq_ram_min", "8", "_mreq_ram_rec", "16"),
+                ("Processor cores", "_mreq_cpu_min", "4", "_mreq_cpu_rec", "8"),
+                ("Video memory (GB)", "_mreq_vram_min", "4", "_mreq_vram_rec", "8"),
+                ("Storage (GB)", "_mreq_disk_min", "50", "_mreq_disk_rec", "50"))
+        for row, (label, min_attr, min_hint, rec_attr, rec_hint) in enumerate(rows, start=1):
+            mreq_grid.addWidget(QLabel(label), row, 0)
+            setattr(self, min_attr, _mf(f"e.g. {min_hint}"))
+            setattr(self, rec_attr, _mf(f"e.g. {rec_hint}"))
+            mreq_grid.addWidget(getattr(self, min_attr), row, 1)
+            mreq_grid.addWidget(getattr(self, rec_attr), row, 2)
+        mreq_grid.setColumnStretch(3, 1)
         mreq_layout.addLayout(mreq_grid)
-
-        compare_btn = QPushButton("Compare with my specs")
+        compare_btn = QPushButton("Compare with this PC")
         compare_btn.setFixedHeight(34)
         compare_btn.setObjectName("PrimaryBtn")
         compare_btn.clicked.connect(self._analyze_manual_reqs)
-        mreq_layout.addWidget(compare_btn)
+        mreq_layout.addWidget(compare_btn, 0, Qt.AlignmentFlag.AlignLeft)
         compat_card.layout.addWidget(self._manual_req_widget)
 
-        # Results
         self._game_results_text = QTextEdit()
         self._game_results_text.setReadOnly(True)
-        self._game_results_text.setMinimumHeight(180)
+        self._game_results_text.setMinimumHeight(200)
         self._game_results_text.hide()
-        self._game_results_text.setObjectName("LogText")
         compat_card.layout.addWidget(self._game_results_text)
+        compat_layout.addWidget(compat_card)
+        compat_layout.addStretch()
+        tabs.addTab(compat_tab, "Will it run?")
 
-        layout.addWidget(compat_card)
+        layout.addWidget(tabs)
         layout.addStretch()
         scroll.setWidget(page)
         self.content_stack.addWidget(scroll)
@@ -3970,9 +4442,9 @@ class GhostyTool(QMainWindow):
     def _update_gaming_status_label(self):
         active = self._app_settings.get("gaming_mode_active", False)
         if active:
-            self._gaming_status_lbl.setText("Gaming Mode: ACTIVE")
+            self._gaming_status_lbl.setText('<span style="color:#3ecf6e">●</span> Gaming Mode is on')
         else:
-            self._gaming_status_lbl.setText("Gaming Mode: Inactive")
+            self._gaming_status_lbl.setText('<span style="color:#8a8f98">●</span> Gaming Mode is off')
         self._gaming_status_lbl.setObjectName("GoodText" if active else "MutedText")
         self._gaming_status_lbl.style().unpolish(self._gaming_status_lbl)
         self._gaming_status_lbl.style().polish(self._gaming_status_lbl)
@@ -4019,7 +4491,7 @@ class GhostyTool(QMainWindow):
             return
         from src.core.platform_tools.windows import WindowsTools
         self._gaming_revert_btn.setEnabled(False)
-        self._gaming_revert_btn.setText("Reverting...")
+        self._gaming_revert_btn.setText("Undoing…")
 
         def _run():
             success, msg = WindowsTools.toggle_gaming_mode(False)
@@ -4037,62 +4509,46 @@ class GhostyTool(QMainWindow):
     def _on_gaming_mode_reverted(self):
         success, message = getattr(self, "_gaming_last_result", (False, "Recovery did not return a result"))
         self._gaming_revert_btn.setEnabled(is_admin() and self._app_settings.get("gaming_mode_active", False))
-        self._gaming_revert_btn.setText("Revert Captured Changes")
+        self._gaming_revert_btn.setText("Undo Gaming Mode")
         self._gaming_enable_btn.setEnabled(is_admin())
         self._update_gaming_status_label()
         (QMessageBox.information if success else QMessageBox.warning)(self, "Gaming Mode Recovery", message)
 
     def _fetch_gaming_page_specs(self):
+        """Read the hardware a game's requirements are compared against (runs in a background thread)."""
         try:
-            mem = psutil.virtual_memory()
-            ram_gb = mem.total / (1024 ** 3)
+            from src.core.gpu_telemetry import primary_gpu
+            ram_gb = psutil.virtual_memory().total / (1024 ** 3)
             cpu_cores = psutil.cpu_count(logical=False) or psutil.cpu_count()
-            cpu_name = get_cpu_name() or "Unknown CPU"
-            gpu_vram_gb = 0.0
-            gpu_name = "Unknown GPU"
-            if sys.platform == "win32":
+            cpu_name = get_cpu_name() or "Unknown processor"
+            # The dedicated card with the most video memory — not whichever adapter Windows lists last,
+            # and not WMI's AdapterRAM, which can't report more than 4 GB.
+            gpu_name, gpu_vram_gb = primary_gpu()
+            gpu_name = gpu_name or "Integrated graphics"
+            gpu_vram_gb = gpu_vram_gb or 0.0
+            # Games are often installed on another drive, so use the fixed drive with the most free space.
+            disk_free_gb, disk_label = 0.0, ""
+            for part in psutil.disk_partitions(all=False):
+                if sys.platform == "win32" and "fixed" not in part.opts:
+                    continue
                 try:
-                    from src.utils.helpers import run_command
-                    res = run_command([
-                        "powershell", "-NoProfile", "-Command",
-                        "Get-CimInstance Win32_VideoController | Select-Object Name, AdapterRAM | Format-List"
-                    ], timeout=8)
-                    for line in res.stdout.strip().splitlines():
-                        if line.startswith("Name"):
-                            gpu_name = line.split(":", 1)[-1].strip()
-                        elif line.startswith("AdapterRAM") and ":" in line:
-                            raw = line.split(":", 1)[-1].strip()
-                            try:
-                                gpu_vram_gb = int(raw) / (1024 ** 3)
-                            except ValueError:
-                                pass
-                except Exception:
-                    pass
-            disk_free_gb = 0.0
-            try:
-                du = psutil.disk_usage(os.path.abspath(os.sep))
-                disk_free_gb = du.free / (1024 ** 3)
-            except Exception:
-                pass
+                    free = psutil.disk_usage(part.mountpoint).free / (1024 ** 3)
+                except (OSError, PermissionError):
+                    continue
+                if free > disk_free_gb:
+                    disk_free_gb, disk_label = free, part.mountpoint.rstrip("\\/") or part.mountpoint
             self._gaming_sys_specs = {
-                "ram_gb": ram_gb, "cpu_cores": cpu_cores,
-                "cpu_name": cpu_name, "gpu_vram_gb": gpu_vram_gb,
-                "gpu_name": gpu_name, "disk_free_gb": disk_free_gb,
+                "ram_gb": ram_gb, "cpu_cores": cpu_cores, "cpu_name": cpu_name, "gpu_vram_gb": gpu_vram_gb,
+                "gpu_name": gpu_name, "disk_free_gb": disk_free_gb, "disk_label": disk_label,
             }
-            spec_text = (
-                f"CPU: {cpu_name} ({cpu_cores} physical cores)  |  "
-                f"RAM: {ram_gb:.1f} GB  |  "
-                f"GPU: {gpu_name} ({gpu_vram_gb:.1f} GB VRAM)  |  "
-                f"Free disk: {disk_free_gb:.1f} GB"
-            )
+            short_cpu = re.sub(r"\(R\)|\(TM\)|CPU|@.*$|\d+-Core Processor", "", cpu_name).strip()
+            spec_text = (f"<b>This PC:</b> {short_cpu} ({cpu_cores} cores) · {ram_gb:.0f} GB RAM · "
+                         f"{gpu_name} ({gpu_vram_gb:g} GB) · {disk_free_gb:.0f} GB free on {disk_label or 'disk'}")
             from PyQt6.QtCore import QMetaObject, Q_ARG
-            QMetaObject.invokeMethod(
-                self._gaming_specs_lbl, "setText",
-                Qt.ConnectionType.QueuedConnection,
-                Q_ARG(str, spec_text)
-            )
-        except Exception as e:
-            pass
+            QMetaObject.invokeMethod(self._gaming_specs_lbl, "setText", Qt.ConnectionType.QueuedConnection,
+                                     Q_ARG(str, spec_text))
+        except Exception:
+            logger.warning("Couldn't read hardware for the game compatibility check", exc_info=True)
 
     @staticmethod
     def _lookup_steam_game_name(exe_path: str) -> str:
@@ -4363,7 +4819,7 @@ class GhostyTool(QMainWindow):
 
         s = self._gaming_sys_specs
 
-        def check(label, have, need_min, need_rec, unit=""):
+        def check(label, have, need_min, need_rec, unit="", digits=1):
             if not need_min and not need_rec:
                 return ""
             ok_rec = have >= need_rec if need_rec else True
@@ -4378,15 +4834,16 @@ class GhostyTool(QMainWindow):
                 verdict = f"Below minimum (need: {need_min}{unit}, rec: {need_rec}{unit})"
             return (
                 f"<tr><td style='padding:3px 8px; '>{label}</td>"
-                f"<td style='padding:3px 8px; '>{have:.1f}{unit}</td>"
+                f"<td style='padding:3px 8px; '>{have:.{digits}f}{unit}</td>"
                 f"<td style='padding:3px 8px; color:{color};'>{icon} {verdict}</td></tr>"
             )
 
         rows = (
-            check("RAM", s["ram_gb"], mn["ram_gb"], rc["ram_gb"], " GB") +
-            check("CPU Cores", float(s["cpu_cores"]), float(mn["cpu_cores"]), float(rc["cpu_cores"])) +
-            check("GPU VRAM", s["gpu_vram_gb"], mn["gpu_vram_gb"], rc["gpu_vram_gb"], " GB") +
-            check("Free Disk", s["disk_free_gb"], mn["storage_gb"], rc["storage_gb"], " GB")
+            check("RAM", s["ram_gb"], mn["ram_gb"], rc["ram_gb"], " GB", 0) +
+            check("Processor cores", float(s["cpu_cores"]), float(mn["cpu_cores"]), float(rc["cpu_cores"]), "", 0) +
+            check("Video memory", s["gpu_vram_gb"], mn["gpu_vram_gb"], rc["gpu_vram_gb"], " GB") +
+            check(f"Free space ({s.get('disk_label') or 'disk'})", s["disk_free_gb"], mn["storage_gb"],
+                  rc["storage_gb"], " GB", 0)
         )
         checks = [
             (s["ram_gb"], mn["ram_gb"], rc["ram_gb"]),
@@ -4410,8 +4867,8 @@ class GhostyTool(QMainWindow):
             f"<b>Compatibility Score: {score}/100 &mdash; {verdict_text}</b></p>"
             f"<table style='width:100%; border-collapse:collapse;'>"
             f"<tr>"
-            f"<th style='text-align:left; padding:4px 8px; '>Component</th>"
-            f"<th style='text-align:left; padding:4px 8px; '>Your System</th>"
+            f"<th style='text-align:left; padding:4px 8px; '>Part</th>"
+            f"<th style='text-align:left; padding:4px 8px; '>This PC</th>"
             f"<th style='text-align:left; padding:4px 8px; '>Status</th></tr>"
             f"{rows}</table>"
         )
@@ -4996,8 +5453,61 @@ rm -- "$0"
     def _on_speed_test_finished(self):
         self.run_speed_btn.setEnabled(True)
 
-    def notify_tray(self, title, message, icon=QSystemTrayIcon.MessageIcon.Information, ms=4000):
-        """Show a system tray notification if the tray icon is available."""
+    # ── Game performance monitor ─────────────────────────────────────────
+    def set_game_monitor_enabled(self, enabled):
+        self._app_settings["game_monitor_enabled"] = bool(enabled)
+        self._save_json(self.settings_path, self._app_settings)
+        if enabled:
+            self._start_game_watcher()
+        else:
+            self._stop_game_watcher()
+            self.game_card.set_status("Off — tick the box above to get a report after each game.")
+
+    def _start_game_watcher(self):
+        from src.gui.game_monitor import GameWatcher
+        if not self._app_settings.get("game_monitor_enabled", True):
+            return
+        watcher = getattr(self, "_game_watcher", None)
+        if watcher is not None and watcher.isRunning():
+            return
+        screen = QApplication.primaryScreen()
+        watcher = GameWatcher(screen.refreshRate() if screen else None, self)
+        watcher.status.connect(self.game_card.set_status)
+        watcher.session_finished.connect(self._on_game_report)
+        self._game_watcher = watcher
+        if not getattr(self, "_game_watcher_quit_hooked", False):
+            QApplication.instance().aboutToQuit.connect(self._stop_game_watcher)
+            self._game_watcher_quit_hooked = True
+        watcher.start()
+
+    def _stop_game_watcher(self):
+        watcher = getattr(self, "_game_watcher", None)
+        if watcher is not None and watcher.isRunning():
+            watcher.stop()
+            watcher.wait(8000)  # lets a game in progress save its report
+
+    def _on_game_report(self, report):
+        self._latest_game_report = report
+        self.game_card.refresh_reports()
+        verdict = report.get("verdict", {}).get("title", "Report ready")
+        self.log_activity(f"Game report: {report.get('game')} — {verdict}")
+        if hasattr(self, "tray_icon") and not getattr(self, "_game_tray_hooked", False):
+            self.tray_icon.messageClicked.connect(self._open_latest_game_report)
+            self._game_tray_hooked = True
+        self.notify_tray(f"{report.get('game')} report ready", f"{verdict}. Click to see which settings to change.",
+                         ms=8000, kind="game_report")
+
+    def _open_latest_game_report(self):
+        report = getattr(self, "_latest_game_report", None)
+        if report and getattr(self, "_tray_message_kind", None) == "game_report":
+            from src.gui.game_monitor import GameReportDialog
+            self.show_and_raise()
+            self._game_report_dialog = GameReportDialog(report, self)
+            self._game_report_dialog.show()
+
+    def notify_tray(self, title, message, icon=QSystemTrayIcon.MessageIcon.Information, ms=4000, kind=None):
+        """Show a system tray notification if the tray icon is available.  ``kind`` says what a click opens."""
+        self._tray_message_kind = kind
         try:
             if hasattr(self, 'tray_icon') and self.tray_icon.isVisible():
                 self.tray_icon.showMessage(title, message, icon, ms)
@@ -5132,11 +5642,17 @@ rm -- "$0"
         self.maintenance_window.show()
 
     def _start_system_maintenance(self, options):
-        from src.core.maintenance import build_plan, select_steps
+        from src.core.maintenance import build_plan, plan_requires_admin, select_steps
         if getattr(self, "maint_thread", None) is not None and self.maint_thread.isRunning():
             QMessageBox.information(self, "Maintenance", "Maintenance is already running.")
             return
         steps = select_steps(build_plan(sys.platform, self.system_drive), options)
+        if plan_requires_admin(steps) and not is_admin():
+            # Without elevation Windows refuses nearly every step; never start a run that can only fail.
+            window = getattr(self, "maintenance_window", None)
+            if window is not None:
+                window._ask_to_elevate()
+            return
         self.log_signal.emit(f"Starting Full System Maintenance ({len(steps)} steps)...", "info")
         self.maint_thread = MaintenanceWorker(self.system_drive, False, plan=steps)
         self.maint_thread.output.connect(self.log_to_terminal)
@@ -5173,27 +5689,55 @@ rm -- "$0"
         if sys.platform != "win32":
             self.run_system_maintenance()
             return
-
-        reply = QMessageBox.question(
-            self, "Confirm Cleanup",
-            "This will remove temporary files, update caches, and shader caches.\n\nProceed?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-        )
+        admin = is_admin()
+        text = ("Quick Cleanup deletes temporary files and caches that Windows and your apps rebuild "
+                "automatically. Files that are in use, or newer than a day, are left alone.")
+        if not admin:
+            text += ("\n\nGhosty is running without administrator access, so it will only clean your own "
+                     "files. Use \"Elevate to administrator\" first to clean Windows' temporary files and "
+                     "update downloads too.")
+        reply = QMessageBox.question(self, "Quick Cleanup", text + "\n\nStart the cleanup now?",
+                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply != QMessageBox.StandardButton.Yes:
             return
 
-        self.log_signal.emit("Starting Deep Cleanup Engine...", "info")
+        self.log_signal.emit("Starting Quick Cleanup...", "info")
         from src.core.cleanup_engine import CleanupEngine
         engine = CleanupEngine()
+        self.recovery_controller.submit(lambda: engine.quick_cleanup(admin), self._quick_cleanup_finished)
 
-        def finished(outcome):
-            self.recovery_controller._report(outcome)
-            success = "error" not in outcome and outcome.get("value", (False, ""))[0]
-            if success:
-                self._session_deep_clean_done = True
-                self.notify_tray("Cleanup Complete", "The approved cache changes were applied and verified.")
-                self.log_activity("Deep cache cleanup completed")
-        self.recovery_controller.submit(engine.clean_disk_caches, finished)
+    def _quick_cleanup_finished(self, outcome):
+        from src.core.friendly_report import human_size
+        report = outcome.get("value") if isinstance(outcome.get("value"), dict) else None
+        if "error" in outcome or report is None or report.get("error"):
+            message = outcome.get("error") or (report or {}).get("error") or "Quick Cleanup did not run."
+            self.log_signal.emit("Quick Cleanup: " + message, "error")
+            QMessageBox.warning(self, "Quick Cleanup", "Quick Cleanup couldn't run.\n\n" + message)
+            return
+        freed = human_size(report["freed"]) if report["freed"] else "nothing"
+        if report["deleted"]:
+            headline = f"All tidy! Ghosty freed up {freed}."
+        else:
+            headline = "Your PC was already tidy — there was nothing safe to remove."
+        lines = [headline, ""]
+        for area in report["areas"]:
+            if area["deleted"]:
+                lines.append(f"✓ {area['name']}: {human_size(area['freed'])} removed")
+        if report["skipped"]:
+            lines.append(f"ℹ {report['skipped']} item(s) were left alone because an app is using them or they "
+                         "were created recently. That's normal.")
+        if report["needs_admin"]:
+            lines += ["", "Not cleaned without administrator access: " + ", ".join(report["needs_admin"]) + ".",
+                      "Click \"Elevate to administrator\" in the header, then run Quick Cleanup again to clean these too."]
+        message = "\n".join(lines)
+        self.log_signal.emit(f"Quick Cleanup freed {freed} ({report['deleted']} files, "
+                             f"{report['skipped']} left in place)", "success")
+        self._session_deep_clean_done = True
+        self.notify_tray("Cleanup Complete", headline)
+        self.log_activity(f"Quick Cleanup freed {freed}")
+        if hasattr(self, "_refresh_dashboard_attention"):
+            self._refresh_dashboard_attention()
+        QMessageBox.information(self, "Quick Cleanup", message)
 
     def check_system_updates(self):
         if sys.platform == "win32":
