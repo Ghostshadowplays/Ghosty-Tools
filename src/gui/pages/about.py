@@ -7,7 +7,7 @@ import subprocess
 import sys
 import webbrowser
 from src.gui.dashboard import DashboardCard, PageHeader
-from PyQt6.QtWidgets import QApplication, QDialog, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QLineEdit, QPlainTextEdit, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 from PyQt6.QtGui import QColor, QFont, QIcon
 from PyQt6.QtCore import QTimer, Qt
 from src.core.workers import ReleaseInfoWorker, UpdateCheckWorker
@@ -18,6 +18,7 @@ from datetime import datetime
 from src.core.speed_test import display_speed_test_result
 from src.utils.helpers import get_config_dir, get_logs_dir
 from src.core.update_handoff import launch_windows_update
+from src.core import support_handoff
 logger = logging.getLogger(__name__)
 
 
@@ -174,6 +175,8 @@ class AboutPageMixin:
         lines.append(f"  GhostyTools {self.update_manager.current_version} — Full System Report")
         lines.append(f"  Generated : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         lines.append(SEP)
+        support_at = len(lines)          # the [SUPPORT REQUEST] summary goes here once everything is measured
+        disk_usage, diag_results, mem_percent = [], [], None
 
         # ── Session Activity ────────────────────────────────────────────────
         lines.append("")
@@ -226,6 +229,7 @@ class AboutPageMixin:
             lines.append(f"  CPU Cores : {psutil.cpu_count(logical=False)} physical, {psutil.cpu_count()} logical")
             lines.append(f"  CPU Usage : {psutil.cpu_percent(interval=0.5):.1f}%")
             mem = psutil.virtual_memory()
+            mem_percent = mem.percent
             lines.append(f"  RAM Total : {mem.total // (1024**3)} GB")
             lines.append(f"  RAM Used  : {mem.used // (1024**3)} GB ({mem.percent:.1f}%)")
         except Exception as e:
@@ -238,6 +242,7 @@ class AboutPageMixin:
         for part in psutil.disk_partitions():
             try:
                 usage = psutil.disk_usage(part.mountpoint)
+                disk_usage.append((part.mountpoint, usage.percent))
                 lines.append(f"  {part.mountpoint:<20}  {usage.used // (1024**3)} / {usage.total // (1024**3)} GB  ({usage.percent:.1f}%)")
             except Exception:
                 pass
@@ -284,8 +289,21 @@ class AboutPageMixin:
         lines.append("")
         lines.append(SEP)
         lines.append("  Need help? Submit this report to GhostyWare Support:")
-        lines.append("  https://ghostyware.com/intake/intake_form")
+        lines.append(f"  {support_handoff.INTAKE_URL}")
         lines.append(SEP)
+
+        # ── Support summary (top of the report; the intake form reads it) ────
+        if getattr(self, "_device_model", None) is None:
+            self._device_model = support_handoff.device_model()
+        specs = f"{pf.system()} {pf.release()} ({pf.machine()})"
+        try:
+            specs += f", {psutil.cpu_count()} CPU threads, {psutil.virtual_memory().total // (1024**3)} GB RAM"
+        except Exception:
+            pass
+        issues = support_handoff.detect_issues(self._session_last_security_results, disk_usage,
+                                               diag_results, mem_percent)
+        self._report_facts = {"device": self._device_model, "specs": specs, "issues": issues}
+        lines[support_at:support_at] = [""] + support_handoff.support_block(self._device_model, specs, issues)
 
         return "\n".join(lines)
 
@@ -358,10 +376,9 @@ class AboutPageMixin:
             "color: white; font-weight: bold; padding: 0 14px; } QPushButton:hover { background-color: #4b6de3; }"
         )
         def _submit_to_support():
-            QApplication.clipboard().setText(report_text)
-            submit_btn.setText("Opened! Paste report in 'Reported Issues'")
-            QTimer.singleShot(4000, lambda: submit_btn.setText("Submit to GhostyWare Support"))
-            webbrowser.open("https://ghostyware.com/intake/intake_form")
+            if self.submit_to_support(report_text, dlg):
+                submit_btn.setText("Form opened - check it, then sign")
+                QTimer.singleShot(5000, lambda: submit_btn.setText("Submit to GhostyWare Support"))
         submit_btn.clicked.connect(_submit_to_support)
 
         close_btn = QPushButton("Close")
@@ -379,6 +396,57 @@ class AboutPageMixin:
         vbox.addLayout(btn_row)
 
         dlg.exec()
+
+    def submit_to_support(self, report_text, parent=None):
+        """Ask for contact details, then open the GhostyWare intake form already filled in.
+        The full report goes on the clipboard; the form attaches it when the user pastes."""
+        saved = self._app_settings.get("support_contact") or {}
+        ask = QDialog(parent or self)
+        ask.setWindowTitle("Submit to GhostyWare Support")
+        ask.setMinimumWidth(460)
+        form = QFormLayout(ask)
+        intro = QLabel("These details fill in the GhostyWare repair form. You'll still review "
+                       "everything and sign the form yourself before it's sent.")
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        name_edit = QLineEdit(saved.get("name", ""))
+        phone_edit = QLineEdit(saved.get("phone", ""))
+        email_edit = QLineEdit(saved.get("email", ""))
+        problem_edit = QPlainTextEdit()
+        problem_edit.setPlaceholderText("What's going wrong? e.g. \"Laptop is slow and keeps freezing since an update\"")
+        problem_edit.setFixedHeight(90)
+        remember = QCheckBox("Remember my contact details on this PC")
+        remember.setChecked(bool(saved))
+        form.addRow("Your name", name_edit)
+        form.addRow("Phone", phone_edit)
+        form.addRow("Email", email_edit)
+        form.addRow("Problem", problem_edit)
+        form.addRow(remember)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Open Repair Form")
+        buttons.accepted.connect(ask.accept)
+        buttons.rejected.connect(ask.reject)
+        form.addRow(buttons)
+        if ask.exec() != QDialog.DialogCode.Accepted:
+            return False
+
+        contact = {"name": name_edit.text().strip(), "phone": phone_edit.text().strip(),
+                   "email": email_edit.text().strip()}
+        if remember.isChecked():
+            self._app_settings["support_contact"] = contact
+        else:
+            self._app_settings.pop("support_contact", None)
+        self._save_json(self.settings_path, self._app_settings)
+
+        facts = getattr(self, "_report_facts", None) or {}
+        payload = support_handoff.build_payload(
+            problem=problem_edit.toPlainText(), device=facts.get("device", ""),
+            specs=facts.get("specs", ""), issues=facts.get("issues", []),
+            tool_version=getattr(self.update_manager, "current_version", ""), **contact)
+        QApplication.clipboard().setText(report_text)
+        webbrowser.open(support_handoff.handoff_url(payload))
+        self.log_activity("Opened GhostyWare repair form")
+        return True
 
     def show_welcome_tour(self, first_launch=False):
         from src.gui.welcome import WelcomeTour
