@@ -2,6 +2,16 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.23
+
+### Changes
+
+- Add prefilled support form handoff (5c27747)
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.22...v8.0.23
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.23)
+
 ## v8.0.22
 
 ### Changes
