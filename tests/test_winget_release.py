@@ -100,9 +100,22 @@ class WinGetManifestTests(unittest.TestCase):
         $script:submissions = 0
         $script:expected = Get-Content -LiteralPath (Join-Path $env:WINGET_TEST_FOLDER 'Ghostshadowplays.GhostyTools.installer.yaml') -Raw
         function Invoke-WebRequest {
-            param($Uri, $Headers, [switch]$SkipHttpErrorCheck, $TimeoutSec)
+            param($Uri, $Headers, [switch]$SkipHttpErrorCheck, $TimeoutSec, $Method, $ContentType, $Body)
             $scenario = $env:WINGET_TEST_SCENARIO
             if ($scenario -eq 'auth_error') { return @{StatusCode=403;Content='{}'} }
+            if ($Uri -eq 'https://api.github.com/user') {
+                return @{StatusCode=200;Content=(@{login='Ghostshadowplays'} | ConvertTo-Json)}
+            }
+            if ($Uri -like 'https://api.github.com/repos/*/winget-pkgs') {
+                return @{StatusCode=200;Content=(@{
+                    fork=$true
+                    parent=@{full_name='microsoft/winget-pkgs'}
+                    default_branch='master'
+                } | ConvertTo-Json -Depth 5)}
+            }
+            if ($Uri -like '*merge-upstream') {
+                return @{StatusCode=200;Content=(@{merge_type='fast-forward'} | ConvertTo-Json)}
+            }
             if ($Uri -like '*contents/*installer.yaml*') {
                 $text = $script:expected
                 if ($scenario -eq 'changed_asset') { $text = $text -replace 'InstallerSha256: [A-F0-9]{64}', ('InstallerSha256: ' + ('0' * 64)) }
