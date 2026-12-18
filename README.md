@@ -18,15 +18,18 @@ Ghosty Tools is a high-performance, modular utility designed to secure and optim
 </p>
 
 <!-- whats-new:start -->
-## 🆕 What's New in v8.0.23
+## 🆕 What's New in v8.0.24
 
-### Changes
+### What's Changed
+* build(deps): update cryptography requirement from >=50.0.2 to >=51.0.1 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/95
+* build(deps): update anthropic requirement from >=2.17.0 to >=2.21.0 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/100
+* build(deps): update zxing-cpp requirement from >=3.2.0.post1 to >=3.2.2 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/97
+* build(deps): update pyotp requirement from >=2.12.2 to >=2.12.5 by @dependabot[bot] in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/98
 
-- Add prefilled support form handoff (5c27747)
 
-**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.22...v8.0.23
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.23...v8.0.24
 
-[Release details](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.23) · [Release history](CHANGELOG.md)
+[Release details](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.24) · [Release history](CHANGELOG.md)
 <!-- whats-new:end -->
 
 ## ✨ Features
