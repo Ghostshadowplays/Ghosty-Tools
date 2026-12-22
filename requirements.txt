@@ -7,5 +7,5 @@ pyotp>=2.12.5
 zxing-cpp>=3.2.0.post1
 pyperclip>=1.11.0
 requests>=2.34.2
-anthropic>=2.21.0
+anthropic>=2.23.0
 pywin32; sys_platform == 'win32'
