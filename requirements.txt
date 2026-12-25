@@ -1,7 +1,7 @@
 Pillow>=13.0.0
 psutil>=7.2.2
 speedtest-cli>=2.1.3
-PyQt6>=6.12.1
+PyQt6>=6.12.2
 cryptography>=51.0.1
 pyotp>=2.12.5
 zxing-cpp>=3.2.0.post1
