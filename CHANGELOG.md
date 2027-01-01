@@ -2,6 +2,16 @@
 
 Release notes are preserved here as the README moves to each new version.
 
+## v8.0.25
+
+### What's Changed
+* Refactor WinGet submission script for clarity and efficiency by @Ghostshadowplays in https://github.com/Ghostshadowplays/Ghosty-Tools/pull/102
+
+
+**Full Changelog**: https://github.com/Ghostshadowplays/Ghosty-Tools/compare/v8.0.24...v8.0.25
+
+[GitHub release](https://github.com/Ghostshadowplays/Ghosty-Tools/releases/tag/v8.0.25)
+
 ## v8.0.24
 
 ### What's Changed
